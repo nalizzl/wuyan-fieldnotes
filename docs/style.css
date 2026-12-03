@@ -2204,7 +2204,9 @@ dialog.dropManagerDialog {
 /* ===== Responsive Breakpoints ===== */
 @media (max-width: 1040px) {
   .navwrap, main, footer { width: calc(100% - 48px); }
-  .hero { grid-template-columns: minmax(0, 1fr); padding: 26px 26px; gap: 22px; }
+  .hero { display: block; padding: 26px; }
+  .heroContent, .heroVisual { width: 100%; }
+  .heroVisual { margin-top: 22px; }
   .hero p { max-width: 100%; }
   .heroStage { max-height: 360px; }
   .grid { grid-template-columns: repeat(2, 1fr); gap: 12px; }
@@ -2223,7 +2225,9 @@ dialog.dropManagerDialog {
   .navAuth { min-height: 34px; padding: 0 13px; font-size: 13px; }
 
   main { padding-top: 16px; }
-  .hero { padding: 20px 18px; border-radius: 24px; gap: 18px; }
+  .hero { padding: 20px 18px; border-radius: 24px; }
+  .heroVisual { margin-top: 18px; }
+  .heroContent { overflow-wrap: anywhere; }
   .hero h1 { font-size: 32px; margin: 12px 0 8px; }
   .hero p { font-size: 14px; }
   .actions { margin-top: 18px; gap: 9px; }
