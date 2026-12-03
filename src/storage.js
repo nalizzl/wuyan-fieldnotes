@@ -3,7 +3,34 @@ const privateRepo = 'wuyan-vault-data';
 const siteRepo = 'wuyan-fieldnotes';
 const apiRoot = 'https://api.github.com/repos/' + owner + '/';
 const rawRoot = 'https://raw.githubusercontent.com/' + owner + '/' + siteRepo + '/main/';
-export const WORKER_URL = 'https://wuyan-vault-api.wuyan-space.workers.dev';
+const workerOrigins = ['https://wuyan-vault-login.pages.dev', 'https://wuyan-vault-api.wuyan-space.workers.dev'];
+let routeProbe;
+
+function findWorkerRoute() {
+    if (!routeProbe) {
+        routeProbe = Promise.any(workerOrigins.map(async origin => {
+            const response = await fetchAuth(origin + '/health', {cache: 'no-store', referrerPolicy: 'no-referrer'});
+            const health = await response.json();
+            if (!response.ok || health.ok !== true) throw new Error();
+            return {origin, health};
+        })).catch(() => {
+            routeProbe = undefined;
+            throw new Error('当前网络无法连接登录服务。仍可浏览公开资料，请稍后重试登录。');
+        });
+    }
+    return routeProbe;
+}
+
+async function workerFetch(path, init, authRequest = false) {
+    const route = await findWorkerRoute();
+    try {
+        const send = authRequest ? fetchAuth : fetch;
+        return await send(route.origin + path, init);
+    } catch (error) {
+        routeProbe = undefined;
+        throw error;
+    }
+}
 export const CF_SECRETS_URL = 'https://dash.cloudflare.com/2f7335670227e682f30e2ce2a37911a3/workers/services/view/wuyan-vault-api/production/settings';
 const publicIndexPath = 'docs/public/index.json';
 const limit = 50 * 1024 * 1024;
@@ -76,11 +103,11 @@ async function api(repo, route, method = 'GET', payload, raw = false) {
     if (!credential) throw new Error('请先登录私人仓库。');
     const headers = {Authorization: 'Bearer ' + credential, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json'};
     if (payload) headers['Content-Type'] = 'application/json';
-    const base = authMode === 'worker' ? WORKER_URL + '/api/gh/' : apiRoot;
-    const send = !route && authMode === 'pat' ? fetchAuth : fetch;
-    const response = await send(base + repo + (route ? '/' + route : ''), {
-        method, headers, body: payload && JSON.stringify(payload), cache: 'no-store', referrerPolicy: 'no-referrer'
-    });
+    const path = repo + (route ? '/' + route : '');
+    const init = {method, headers, body: payload && JSON.stringify(payload), cache: 'no-store', referrerPolicy: 'no-referrer'};
+    const response = authMode === 'worker'
+        ? await workerFetch('/api/gh/' + path, init)
+        : await (!route ? fetchAuth : fetch)(apiRoot + path, init);
     if (!response.ok) {
         const error = new Error(
             response.status === 401 && authMode === 'worker'
@@ -100,14 +127,13 @@ async function workerJson(path, opts = {}) {
         if (!credential || authMode !== 'worker') throw new Error('请使用云端密码登录后再操作。');
         headers.Authorization = 'Bearer ' + credential;
     }
-    const send = path === '/health' || path.startsWith('/api/auth/') ? fetchAuth : fetch;
-    const res = await send(WORKER_URL + path, {
+    const res = await workerFetch(path, {
         method: opts.method || 'GET',
         headers,
         body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
         cache: 'no-store',
         referrerPolicy: 'no-referrer',
-    });
+    }, path.startsWith('/api/auth/'));
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
         const err = new Error(data?.error || ('云端服务请求失败（' + res.status + '）'));
@@ -119,7 +145,7 @@ async function workerJson(path, opts = {}) {
 
 export async function checkCloudAuthStatus() {
     try {
-        return await workerJson('/health');
+        return (await findWorkerRoute()).health;
     } catch {
         return {ok: false, configured: false};
     }
@@ -169,7 +195,7 @@ export function logout() {
     authMode = '';
     credential = '';
     if (prevMode === 'worker' && prevCred) {
-        fetch(WORKER_URL + '/api/auth/logout', {
+        workerFetch('/api/auth/logout', {
             method: 'POST',
             headers: {Authorization: 'Bearer ' + prevCred},
             cache: 'no-store',
@@ -204,7 +230,7 @@ export async function uploadViaDrop(token, file, senderName = '') {
     if (senderName.trim()) {
         headers['X-Sender-Name'] = encodeURIComponent(senderName.trim());
     }
-    const res = await fetch(WORKER_URL + '/api/drop/' + encodeURIComponent(token) + '/upload', {
+    const res = await workerFetch('/api/drop/' + encodeURIComponent(token) + '/upload', {
         method: 'POST',
         headers,
         body: file,
