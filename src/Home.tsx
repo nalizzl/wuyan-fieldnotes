@@ -1,17 +1,18 @@
 "use client";
-import {useState,useEffect,useRef,useCallback,useLayoutEffect,type MouseEvent,type DragEvent} from "react";
+import {useState,useEffect,useRef,useCallback,useLayoutEffect,type MouseEvent,type DragEvent,type ChangeEvent} from "react";
 import {
   Layers,HardDrive,BookOpen,LockKeyhole,Globe,Lock,FolderOpen,FileText,
   Image as ImageIcon,Clapperboard,Package,Upload,Search,Download,
   Trash2,X,Plus,AlignLeft,CloudUpload,RefreshCw,NotebookPen,
   ChevronDown,Folder as FolderIcon,FolderPlus,FolderInput,ChevronRight,
-  ImagePlus,RotateCcw,Maximize2,Minimize2,SlidersHorizontal,Share2,Check,Link2
+  ImagePlus,RotateCcw,Maximize2,Minimize2,SlidersHorizontal,Share2,Check,Link2,Copy
 } from "lucide-react";
 
 import {FolderDialog,type FolderAction,type Folder} from "../components/folder-dialog";
 import {
   request, readList as entries, readPublicCatalog, readPublicNote,
-  uploadFile, download, setVisibility, getPublicUrl
+  uploadFile, download, downloadNote, downloadBatch,
+  setVisibility, setVisibilityBatch, deleteItemsBatch, moveItemsBatch, getPublicUrl
 } from "./storage";
 import {
   loadHeroCover,saveHeroCover,clearHeroCover,prepareHeroCover,resolveCoverMode,
@@ -19,7 +20,8 @@ import {
 } from "./cover";
 
 type Entry={folderId?:string,id:string,name:string,size:number,date:string,sha?:string,isPublic?:boolean,publicPath?:string};
-type Note={id?:string,name:string,text:string,isPublic?:boolean,publicPath?:string};
+type Note={id?:string,name:string,text:string,folderId?:string,isPublic?:boolean,publicPath?:string};
+type ShareLinkItem={id:string,name:string,url:string};
 type Section="files"|"notes";
 type VisFilter="all"|"private"|"public";
 
@@ -106,13 +108,15 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
   const [section,setSection]=useState<Section>("files"),[files,setFiles]=useState<Entry[]>([]),[notes,setNotes]=useState<Entry[]>([]);
   const [category,setCat]=useState(""),[q,setQ]=useState(""),[sort,setSort]=useState("date"),[visFilter,setVisFilter]=useState<VisFilter>("all");
   const [busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[loadError,setLoadError]=useState("");
-  const [progress,setProgress]=useState(""),[notice,setNotice]=useState(""),[drag,setDrag]=useState(false),[remove,setRemove]=useState<Entry|null>(null),[note,setNote]=useState<Note|null>(null),[editing,setEditing]=useState(false),[saving,setSaving]=useState(false);
-  const [togglingId,setTogglingId]=useState("");
+  const [progress,setProgress]=useState(""),[notice,setNotice]=useState(""),[drag,setDrag]=useState(false);
+  const [removeList,setRemoveList]=useState<Entry[]|null>(null),[note,setNote]=useState<Note|null>(null),[batchLinks,setBatchLinks]=useState<ShareLinkItem[]|null>(null);
+  const [editing,setEditing]=useState(false),[saving,setSaving]=useState(false),[batchBusy,setBatchBusy]=useState(false),[togglingId,setTogglingId]=useState("");
   const picker=useRef<HTMLInputElement>(null),coverPicker=useRef<HTMLInputElement>(null),list=useRef<HTMLElement>(null),lock=useRef(false),seq=useRef(0),modal=useRef<HTMLDialogElement>(null);
-  const [folders,setFolders]=useState<Folder[]>([]),[folderId,setFolderId]=useState(""),[selected,setSelected]=useState<string[]>([]),[folderAction,setFolderAction]=useState<FolderAction|null>(null);
+  const [folders,setFolders]=useState<Folder[]>([]),[noteFolders,setNoteFolders]=useState<Folder[]>([]),[folderId,setFolderId]=useState(""),[selected,setSelected]=useState<string[]>([]),[folderAction,setFolderAction]=useState<FolderAction|null>(null);
   const [cover,setCover]=useState<HeroCover|null>(null),[coverDrag,setCoverDrag]=useState(false),[coverBusy,setCoverBusy]=useState(false);
   const [sortOpen,setSortOpen]=useState(false);
   const sortRef=useRef<HTMLDivElement>(null);
+  const lastClickedId=useRef<string>("");
   const [routeNoteId,setRouteNoteId]=useState("");
 
   useEffect(()=>{
@@ -187,7 +191,7 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
         return;
       }
     }catch{
-      // Fallback to prompt below
+      // Fallback below
     }
     prompt("复制"+label,link);
   }
@@ -198,6 +202,8 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
         ? await request<Note>("notes/"+id)
         : await readPublicNote(id,publicPath);
       setEditing(false);
+      setBatchLinks(null);
+      setRemoveList(null);
       setNote(n);
     }catch(err){
       setNotice((err as Error).message);
@@ -214,6 +220,7 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
         setFiles(pub.files);
         setNotes(pub.notes);
         setFolders(pub.folders.sort((a:Folder,b:Folder)=>a.name.localeCompare(b.name,"zh")));
+        setNoteFolders(pub.noteFolders.sort((a:Folder,b:Folder)=>a.name.localeCompare(b.name,"zh")));
         setLoaded(true);
         return;
       }
@@ -223,9 +230,10 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
         setFiles(data.map((f:Entry)=>({...f,folderId:f.folderId??"",isPublic:Boolean(f.isPublic)})));
         setFolders(dirs.sort((a:Folder,b:Folder)=>a.name.localeCompare(b.name,"zh")));
       }else{
-        const data=await entries("notes");
+        const [data,dirs]=await Promise.all([entries("notes"),entries("noteFolders")]);
         if(token!==seq.current)return;
-        setNotes(data.map((n:Entry)=>({...n,isPublic:Boolean(n.isPublic)})));
+        setNotes(data.map((n:Entry)=>({...n,folderId:n.folderId??"",isPublic:Boolean(n.isPublic)})));
+        setNoteFolders((dirs||[]).sort((a:Folder,b:Folder)=>a.name.localeCompare(b.name,"zh")));
       }
       setLoaded(true);
     }catch(err){if(token===seq.current)setLoadError((err as Error).message)}
@@ -245,15 +253,18 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
   const listingTitle=useRef<HTMLHeadingElement>(null);
   const readRoute=useCallback(()=>{
     const hash=location.hash;
-    setFolderId(hash.startsWith("#folder/")?hash.slice(8):"");
-    if(hash.startsWith("#note/")){
-      setSection("notes");
-      setRouteNoteId(hash.slice(6));
+    if(hash.startsWith("#folder/")){
+      setSection("files");setFolderId(hash.slice(8));setRouteNoteId("");
+    }else if(hash.startsWith("#blog-folder/")){
+      setSection("notes");setFolderId(hash.slice(13));setRouteNoteId("");
+    }else if(hash.startsWith("#note/")){
+      setSection("notes");setFolderId("");setRouteNoteId(hash.slice(6));
+    }else if(hash==="#blog"){
+      setSection("notes");setFolderId("");setRouteNoteId("");
     }else{
-      setSection(hash==="#blog"?"notes":"files");
-      setRouteNoteId("");
+      setSection("files");setFolderId("");setRouteNoteId("");
     }
-    setSelected([]);setFolderAction(null);setQ("");setCat("");setVisFilter("all");setNote(null);setRemove(null);
+    setSelected([]);lastClickedId.current="";setFolderAction(null);setQ("");setCat("");setVisFilter("all");setNote(null);setRemoveList(null);setBatchLinks(null);
   },[]);
 
   useEffect(()=>{
@@ -289,7 +300,14 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
   },[section,reload]);
 
   useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(""),6500);return()=>clearTimeout(t)},[notice]);
-  useEffect(()=>{if((note||remove)&&!modal.current?.open)modal.current?.showModal();else if(!note&&!remove)modal.current?.close()},[!!note,!!remove]);
+
+  const modalOpen=Boolean(note||removeList||batchLinks);
+  useEffect(()=>{
+    if(modalOpen&&!modal.current?.open)modal.current?.showModal();
+    else if(!modalOpen)modal.current?.close();
+  },[modalOpen]);
+
+  const closeModal=()=>{setNote(null);setRemoveList(null);setBatchLinks(null)};
 
   async function upload(all:File[]){
     if(!ready){onLogin();return;}
@@ -303,14 +321,14 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
     }
     setProgress("");setBusy(false);lock.current=false;
     setNotice(failed.length?"上传失败："+failed.join("、"):"已上传 "+all.length+" 个文件（默认私密）");
-    if(location.hash!=="#blog")await reload("files");
+    if(section==="files")await reload("files");
   }
 
   async function saveNote(){
     if(!note||saving)return;
     setSaving(true);
     try{
-      await request("notes"+(note.id?"/"+note.id:""),body(note.id?"PUT":"POST",{name:note.name.trim(),text:note.text}));
+      await request("notes"+(note.id?"/"+note.id:""),body(note.id?"PUT":"POST",{name:note.name.trim(),text:note.text,folderId:note.id?note.folderId:folderId}));
       setNote(null);
       setNotice(note.id?"笔记已保存":"笔记已创建（默认私密）");
       await reload("notes");
@@ -319,20 +337,30 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
   }
 
   async function confirmRemove(){
-    if(!remove||saving)return;
+    if(!removeList?.length||saving)return;
     setSaving(true);
+    const targets=[...removeList];
     try{
-      await request(section+"/"+remove.id,{method:"DELETE"});
-      setRemove(null);
-      setNotice(remove.isPublic?"已删除，并同步移除公开副本":"已删除");
+      const res=await deleteItemsBatch(section,targets,msg=>setProgress(msg));
+      setProgress("");
+      setRemoveList(null);
+      setSelected(curr=>curr.filter(id=>!targets.some(t=>t.id===id)));
+      const unit=section==="files"?"个文件":"篇笔记";
+      setNotice(
+        res.unpublished>0
+          ? `已删除 ${res.deleted} ${unit}，并同步移除 ${res.unpublished} 项公开副本`
+          : `已删除 ${res.deleted} ${unit}`
+      );
       await reload(section);
-    }catch(err){setNotice((err as Error).message)}
-    finally{setSaving(false)}
+    }catch(err){
+      setProgress("");
+      setNotice((err as Error).message);
+    }finally{setSaving(false)}
   }
 
   async function handleToggleVisibility(item:Entry){
     if(!ready){onLogin();return;}
-    if(togglingId)return;
+    if(togglingId||batchBusy)return;
     const makePublic=!item.isPublic;
     const kindLabel=section==="files"?"文件":"笔记";
     const msg=makePublic
@@ -360,7 +388,7 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
       return;
     }
     if(!ready){onLogin();return;}
-    if(togglingId)return;
+    if(togglingId||batchBusy)return;
     if(!confirm(`「${item.name}」当前为私密，是否将其设为公开并复制公开链接？（公开仓库历史可能保留已发布的版本）`))return;
     setTogglingId(item.id);
     try{
@@ -375,43 +403,164 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
   }
 
   const cloud=section==="files",items=cloud?files:notes;
-  const activeFolder=folders.find(f=>f.id===folderId);
-  const globalSearch=cloud&&!folderId&&Boolean(category||q.trim()||(ready&&visFilter!=="all"));
-  const visibleFolders=cloud&&!folderId&&!category&&visFilter==="all"?folders.filter(f=>f.name.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase())):[];
+  const activeFolders=cloud?folders:noteFolders;
+  const activeFolder=activeFolders.find(f=>f.id===folderId);
+  const globalSearch=!folderId&&Boolean((cloud&&category)||q.trim()||(ready&&visFilter!=="all"));
+  const visibleFolders=!folderId&&!(cloud&&category)&&visFilter==="all"
+    ? activeFolders.filter(f=>f.name.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase()))
+    : [];
   const shown=items
-    .filter(x=>!cloud||globalSearch||(x.folderId||"")===folderId)
+    .filter(x=>globalSearch||(x.folderId||"")===folderId)
     .filter(x=>!ready||visFilter==="all"||(visFilter==="public"?Boolean(x.isPublic):!x.isPublic))
-    .filter(x=>(!category||typeOf(x.name).name===category)&&x.name.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase()))
+    .filter(x=>(!cloud||!category||typeOf(x.name).name===category)&&x.name.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase()))
     .sort((a,b)=>sort==="name"?a.name.localeCompare(b.name,"zh"):sort==="size"?b.size-a.size:b.date.localeCompare(a.date));
-  const selectedShown=shown.filter(x=>selected.includes(x.id)).map(x=>x.id);
+
+  const selectedEntries=shown.filter(x=>selected.includes(x.id));
+  const selectedShown=selectedEntries.map(x=>x.id);
+  const selectedPrivateCount=selectedEntries.filter(x=>!x.isPublic).length;
+  const selectedPublicCount=selectedEntries.filter(x=>x.isPublic).length;
   const publicCount=items.filter(x=>x.isPublic).length;
   const privateCount=items.length-publicCount;
 
+  function toggleRowSelect(id:string,checked:boolean,shiftKey:boolean){
+    if(shiftKey&&lastClickedId.current){
+      const from=shown.findIndex(x=>x.id===lastClickedId.current);
+      const to=shown.findIndex(x=>x.id===id);
+      if(from!==-1&&to!==-1){
+        const [start,end]=from<to?[from,to]:[to,from];
+        const rangeIds=shown.slice(start,end+1).map(x=>x.id);
+        setSelected(curr=>{
+          const set=new Set(curr);
+          for(const rid of rangeIds){
+            if(checked)set.add(rid);
+            else set.delete(rid);
+          }
+          return Array.from(set);
+        });
+        lastClickedId.current=id;
+        return;
+      }
+    }
+    setSelected(curr=>checked?(curr.includes(id)?curr:[...curr,id]):curr.filter(x=>x!==id));
+    lastClickedId.current=id;
+  }
+
+  async function handleBatchVisibility(makePublic:boolean){
+    if(!ready){onLogin();return;}
+    if(batchBusy||togglingId||!selectedEntries.length)return;
+    const toChange=selectedEntries.filter(x=>Boolean(x.isPublic)!==makePublic);
+    const kindLabel=cloud?"个文件":"篇笔记";
+    if(!toChange.length){
+      setNotice(makePublic?"所选项目均已是公开状态":"所选项目均已是私密状态");
+      return;
+    }
+    const msg=makePublic
+      ? `将选中的 ${toChange.length} ${kindLabel}批量设为公开？未登录访客将可在网站浏览与访问（公开仓库历史可能保留旧记录）。`
+      : `将选中的 ${toChange.length} ${kindLabel}批量改回私密？未登录访客将无法再看到这些项目。`;
+    if(!confirm(msg))return;
+
+    setBatchBusy(true);
+    try{
+      const res=await setVisibilityBatch(section,toChange,makePublic,m=>setProgress(m));
+      setProgress("");
+      setSelected([]);
+      setNotice(makePublic?`已批量将 ${res.changed} ${kindLabel}设为公开`:`已批量将 ${res.changed} ${kindLabel}改回私密`);
+      await reload(section);
+    }catch(err){
+      setProgress("");
+      setNotice((err as Error).message);
+    }finally{
+      setBatchBusy(false);
+    }
+  }
+
+  async function handleBatchDownload(){
+    if(batchBusy||!selectedEntries.length)return;
+    setBatchBusy(true);
+    try{
+      const failed=await downloadBatch(section,selectedEntries,ready,m=>setProgress(m));
+      setProgress("");
+      const kindLabel=cloud?"个文件":"篇笔记";
+      setNotice(
+        failed.length
+          ? `部分下载失败：${failed.join("、")}`
+          : `已开始下载 ${selectedEntries.length} ${kindLabel}`
+      );
+    }catch(err){
+      setProgress("");
+      setNotice((err as Error).message);
+    }finally{
+      setBatchBusy(false);
+    }
+  }
+
+  async function handleBatchShare(){
+    if(batchBusy||togglingId||!selectedEntries.length)return;
+    const privateItems=selectedEntries.filter(x=>!x.isPublic);
+    if(!privateItems.length){
+      const links=selectedEntries.map(x=>({id:x.id,name:x.name,url:getPublicUrl(section,x)}));
+      if(links.length===1){
+        await copyOrPromptLink(links[0].url,"公开链接");
+      }else{
+        setNote(null);setRemoveList(null);setBatchLinks(links);
+      }
+      return;
+    }
+    if(!ready){onLogin();return;}
+    const kindLabel=cloud?"项文件":"篇笔记";
+    if(!confirm(`所选 ${selectedEntries.length} 项中有 ${privateItems.length} ${kindLabel}当前为私密，是否先批量设为公开并汇总全部公开链接？（公开仓库历史可能保留已发布的版本）`))return;
+
+    setBatchBusy(true);
+    try{
+      const res=await setVisibilityBatch(section,selectedEntries,true,m=>setProgress(m));
+      setProgress("");
+      await reload(section);
+      if(res.links.length===1){
+        await copyOrPromptLink(res.links[0].url,"公开链接");
+      }else{
+        setNote(null);setRemoveList(null);setBatchLinks(res.links);
+        setNotice(`已批量公开 ${res.changed} 项并汇总 ${res.links.length} 条链接`);
+      }
+    }catch(err){
+      setProgress("");
+      setNotice((err as Error).message);
+    }finally{
+      setBatchBusy(false);
+    }
+  }
+
   async function createFolder(name:string){
-    const folder=await request<Folder>("folders",body("POST",{name}));
-    setFolders(current=>[...current.filter(f=>f.id!==folder.id),folder].sort((a,b)=>a.name.localeCompare(b.name,"zh")));
+    const folderKind=cloud?"folders":"noteFolders";
+    const folder=await request<Folder>(folderKind,body("POST",{name}));
+    const updater=(current:Folder[])=>[...current.filter(f=>f.id!==folder.id),folder].sort((a,b)=>a.name.localeCompare(b.name,"zh"));
+    if(cloud)setFolders(updater);
+    else setNoteFolders(updater);
     if(folderAction?.kind==="create")setNotice("已创建「"+folder.name+"」");
     return folder;
   }
 
-  async function moveFiles(ids:string[],target:string){
-    const failed:string[]=[];
-    for(const id of ids){
-      try{await request("files/"+id+"/location",body("PUT",{folderId:target}))}
-      catch{failed.push(id)}
-    }
-    setSelected(failed);
-    await reload("files");
-    if(!failed.length)setNotice("已将 "+ids.length+" 个文件移至「"+(folders.find(f=>f.id===target)?.name||(target?"新文件夹":"仓库根目录"))+"」");
-    return failed;
+  async function moveItems(ids:string[],target:string){
+    await moveItemsBatch(section,ids,target);
+    setSelected([]);
+    await reload(section);
+    const rootName=cloud?"仓库根目录":"博客根目录";
+    const unit=cloud?"个文件":"篇笔记";
+    const targetName=activeFolders.find(f=>f.id===target)?.name||(target?"新文件夹":rootName);
+    setNotice(`已将 ${ids.length} ${unit}移至「${targetName}」`);
+    return [];
   }
 
-  const addNote=()=>{if(!ready){onLogin();return;}setNote({name:"",text:""});setEditing(true)};
+  const addNote=()=>{if(!ready){onLogin();return;}setBatchLinks(null);setRemoveList(null);setNote({name:"",text:"",folderId});setEditing(true)};
   const browse=()=>list.current?.scrollIntoView({behavior:"smooth",block:"start"});
   const chooseType=(n:string)=>{setSelected([]);setCat(category===n?"":n);browse()};
   const effectiveCoverMode=cover?resolveCoverMode(cover):"cover";
-  const sortOptions=cloud?[{value:"date",label:"最近更新"},{value:"name",label:"名称顺序"},{value:"size",label:"文件大小"}]:[{value:"date",label:"最近更新"},{value:"name",label:"名称顺序"}];
+  const sortOptions=[{value:"date",label:"最近更新"},{value:"name",label:"名称顺序"},{value:"size",label:cloud?"文件大小":"正文大小"}];
   const activeSortLabel=sortOptions.find(o=>o.value===sort)?.label||"最近更新";
+  const rootHash=cloud?"#files":"#blog";
+  const folderHashPrefix=cloud?"#folder/":"#blog-folder/";
+  const unitLabel=cloud?"个文件":"篇笔记";
+  const activeNoteEntry=note?.id?notes.find(n=>n.id===note.id):undefined;
+  const anyBusy=busy||batchBusy||Boolean(togglingId);
 
   return <>
     <div className="ambientBg" aria-hidden="true">
@@ -462,10 +611,10 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
         <div className="heroContent">
           <div className="overline"><i/>{cloud?"PERSONAL FILE VAULT":"PERSONAL JOURNAL"}</div>
           <h1>{cloud?"我的文件仓库":"个人博客"}<span>.</span></h1>
-          <p>{cloud?(ready?"文档、图片与日常资料，支持私密收纳与一键公开分享。":"公开分享的资料可直接浏览下载，登录账号后可管理全部私密文件。"):(ready?"把学习中的发现、项目进展和日常灵感安放在这里，自由控制私密或公开。":"公开分享的学习记录与想法可直接阅读，登录后可查看与编辑私密笔记。")}</p>
+          <p>{cloud?(ready?"文档、图片与日常资料，支持私密收纳、批量整理与一键公开分享。":"公开分享的资料可直接浏览下载，登录账号后可管理全部私密文件。"):(ready?"把学习中的发现、项目进展和日常灵感安放在这里，支持目录整理、导出与批量管理。":"公开分享的学习记录与想法可直接阅读下载，登录后可查看与编辑私密笔记。")}</p>
           <div className="actions">
             <button className="primary" disabled={cloud&&busy} onClick={cloud?()=>ready?picker.current?.click():onLogin():addNote}>
-              {cloud?<Upload/>:<Plus/>}{cloud?(busy?"正在上传":ready?"上传文件":(hasSavedVault?"口令解锁":"登录管理")):(ready?"写笔记":"登录写笔记")}
+              {cloud?<Upload/>:<Plus/>}{cloud?(busy?"正在上传":ready?"上传文件":(hasSavedVault?"口令解锁":"登录管理")):(ready?"写笔记":(hasSavedVault?"口令解锁":"登录写笔记"))}
             </button>
             <button className="ghost" onClick={browse}>
               {cloud?<FolderOpen/>:<BookOpen/>}{cloud?(ready?"浏览文件":"浏览公开文件"):(ready?"浏览笔记":"浏览公开笔记")}
@@ -589,7 +738,7 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
           <div>
             <span className="eyebrow">{cloud?(ready?"FILE LIBRARY":"PUBLIC FILES"):(ready?"JOURNAL":"PUBLIC JOURNAL")}</span>
             <h2 ref={listingTitle} tabIndex={-1}>
-              {category||(cloud?(folderId?(activeFolder?.name||"文件夹"):globalSearch?"筛选结果":ready?"仓库根目录":"公开文件库"):(ready?"全部笔记":"公开笔记"))} <em>{loaded?shown.length:"–"}</em>
+              {(cloud&&category)||(folderId?(activeFolder?.name||"文件夹"):globalSearch?"筛选结果":cloud?(ready?"仓库根目录":"公开文件库"):(ready?"博客根目录":"公开笔记库"))} <em>{loaded?shown.length:"–"}</em>
             </h2>
           </div>
           <div className="tools">
@@ -600,10 +749,10 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
                 <button type="button" className={visFilter==="public"?"active":""} onClick={()=>{setSelected([]);setVisFilter("public")}}>公开 {loaded?publicCount:""}</button>
               </div>
             )}
-            {category&&<button className="clear" onClick={()=>setCat("")}>清除筛选 <X size={14}/></button>}
+            {cloud&&category&&<button className="clear" onClick={()=>setCat("")}>清除筛选 <X size={14}/></button>}
             <label className="search">
               <Search size={16}/>
-              <input value={q} onChange={e=>{setSelected([]);setQ(e.target.value)}} placeholder={cloud?(folderId?"搜索此文件夹…":ready?"搜索整个仓库…":"搜索公开文件…"):(ready?"搜索笔记…":"搜索公开笔记…")} aria-label="搜索名称"/>
+              <input value={q} onChange={e=>{setSelected([]);setQ(e.target.value)}} placeholder={cloud?(folderId?"搜索此文件夹…":ready?"搜索整个仓库…":"搜索公开文件…"):(folderId?"搜索此文件夹…":ready?"搜索全部笔记…":"搜索公开笔记…")} aria-label="搜索名称"/>
             </label>
             <div className={"sorting"+(sortOpen?" open":"")} ref={sortRef}>
               <button
@@ -639,28 +788,115 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
           </div>
         </div>
 
-        {cloud&&<>
-          {(ready||folderId)&&(
-            <div className="folderTools">
-              {folderId&&<div className="folderPath"><a href="#files" onClick={openDirectory}>{ready?"仓库根目录":"公开文件库"}</a><ChevronRight size={16}/><strong>{activeFolder?.name||"文件夹"}</strong></div>}
-              {ready&&!folderId&&<button className="outline" onClick={()=>setFolderAction({kind:"create"})}><FolderPlus size={16}/>新建文件夹</button>}
-              {ready&&folderId&&<button className="outline" disabled={busy||!activeFolder} onClick={()=>picker.current?.click()}><Upload size={16}/>上传到此文件夹</button>}
-              {ready&&loaded&&shown.length>0&&<label className="checkAll"><input type="checkbox" aria-label="全选当前列表" checked={selectedShown.length===shown.length} onChange={e=>setSelected(e.target.checked?shown.map(f=>f.id):[])}/>全选</label>}
-              {ready&&selectedShown.length>0&&<button className="solid" onClick={()=>setFolderAction({kind:"move",ids:selectedShown})}><FolderInput size={16}/>移动到…（{selectedShown.length}）</button>}
+        {(ready||folderId||(loaded&&shown.length>0))&&(
+          <div className="folderTools">
+            {folderId&&(
+              <div className="folderPath">
+                <a href={rootHash} onClick={openDirectory}>{cloud?(ready?"仓库根目录":"公开文件库"):(ready?"博客根目录":"公开笔记库")}</a>
+                <ChevronRight size={16}/>
+                <strong>{activeFolder?.name||"文件夹"}</strong>
+              </div>
+            )}
+            {ready&&!folderId&&<button className="outline" onClick={()=>setFolderAction({kind:"create"})}><FolderPlus size={16}/>新建文件夹</button>}
+            {ready&&folderId&&cloud&&<button className="outline" disabled={busy||!activeFolder} onClick={()=>picker.current?.click()}><Upload size={16}/>上传到此文件夹</button>}
+            {ready&&folderId&&!cloud&&<button className="outline" disabled={!activeFolder} onClick={addNote}><Plus size={16}/>写笔记到此文件夹</button>}
+            {loaded&&shown.length>0&&(
+              <label className="checkAll">
+                <input
+                  type="checkbox"
+                  aria-label="全选当前列表"
+                  checked={selectedShown.length>0&&selectedShown.length===shown.length}
+                  onChange={e=>setSelected(e.target.checked?shown.map(f=>f.id):[])}
+                />
+                全选
+              </label>
+            )}
+          </div>
+        )}
+
+        {selectedShown.length>0&&(
+          <div className="batchBar" role="region" aria-label="批量操作栏">
+            <span className="batchCount">已选 <strong>{selectedShown.length}</strong> {unitLabel}</span>
+            <div className="batchActions">
+              {ready&&(
+                <>
+                  <button
+                    type="button"
+                    className="batchBtn pubBtn"
+                    disabled={anyBusy||selectedPrivateCount===0}
+                    onClick={()=>handleBatchVisibility(true)}
+                  >
+                    <Globe size={14}/>设为公开{selectedPrivateCount>0&&selectedPrivateCount<selectedShown.length?`（${selectedPrivateCount}）`:""}
+                  </button>
+                  <button
+                    type="button"
+                    className="batchBtn"
+                    disabled={anyBusy||selectedPublicCount===0}
+                    onClick={()=>handleBatchVisibility(false)}
+                  >
+                    <Lock size={14}/>设为私密{selectedPublicCount>0&&selectedPublicCount<selectedShown.length?`（${selectedPublicCount}）`:""}
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className="batchBtn"
+                disabled={anyBusy}
+                onClick={handleBatchDownload}
+              >
+                <Download size={14}/>下载{cloud?"":"（MD）"}
+              </button>
+              <button
+                type="button"
+                className="batchBtn"
+                disabled={anyBusy}
+                onClick={handleBatchShare}
+              >
+                <Share2 size={14}/>{selectedPrivateCount===0?"批量复制链接":"批量分享"}
+              </button>
+              {ready&&(
+                <>
+                  <button
+                    type="button"
+                    className="batchBtn"
+                    disabled={anyBusy}
+                    onClick={()=>setFolderAction({kind:"move",ids:selectedShown})}
+                  >
+                    <FolderInput size={14}/>移动到…
+                  </button>
+                  <button
+                    type="button"
+                    className="batchBtn dangerBatchBtn"
+                    disabled={anyBusy}
+                    onClick={()=>{setNote(null);setBatchLinks(null);setRemoveList(selectedEntries)}}
+                  >
+                    <Trash2 size={14}/>删除
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className="batchClear"
+                disabled={anyBusy}
+                onClick={()=>setSelected([])}
+              >
+                取消选择
+              </button>
             </div>
-          )}
-          {loaded&&visibleFolders.length>0&&(
-            <div className="folderGrid">
-              {visibleFolders.map(f=>(
-                <a key={f.id} href={"#folder/"+f.id} onClick={openDirectory}>
-                  <span className="folderGlyph"><FolderIcon size={18}/></span>
-                  <span>{f.name}</span>
-                  <small>{files.filter(x=>x.folderId===f.id).length} 个文件</small>
-                </a>
-              ))}
-            </div>
-          )}
-        </>}
+          </div>
+        )}
+
+        {loaded&&visibleFolders.length>0&&(
+          <div className="folderGrid">
+            {visibleFolders.map(f=>(
+              <a key={f.id} href={folderHashPrefix+f.id} onClick={openDirectory}>
+                <span className="folderGlyph"><FolderIcon size={18}/></span>
+                <span>{f.name}</span>
+                <small>{items.filter(x=>x.folderId===f.id).length} {unitLabel}</small>
+              </a>
+            ))}
+          </div>
+        )}
 
         <div className={"panel"+(drag?" dragging":"")} aria-busy={!loaded&&!loadError}>
           <div className="tablehead">
@@ -670,7 +906,7 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
             <span>更新时间</span>
             <span>操作</span>
           </div>
-          {progress&&<div role="status" className="uploading"><CloudUpload size={18}/> 正在上传 {progress}</div>}
+          {progress&&<div role="status" className="uploading"><CloudUpload size={18}/> {progress}</div>}
           {loadError?(
             <div className="empty">
               <p>{loadError}</p>
@@ -686,26 +922,44 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
           ):shown.length?shown.map(x=>{
             const t=typeOf(x.name),Icon=cloud?t.icon:AlignLeft;
             const isPub=Boolean(x.isPublic);
+            const isChecked=selected.includes(x.id);
             const isBusyRow=togglingId===x.id;
             return (
-              <div className="row" key={x.id}>
+              <div className={"row"+(isChecked?" rowSelected":"")} key={x.id}>
                 <div className="fileCell">
-                  {cloud&&ready&&<input type="checkbox" aria-label={"选择 "+x.name} checked={selected.includes(x.id)} onChange={e=>setSelected(current=>e.target.checked?[...current,x.id]:current.filter(id=>id!==x.id))}/>}
+                  <input
+                    type="checkbox"
+                    aria-label={"选择 "+x.name}
+                    checked={isChecked}
+                    onClick={e=>{
+                      const me=e as unknown as globalThis.MouseEvent;
+                      const cb=e.currentTarget;
+                      if(me.shiftKey){
+                        toggleRowSelect(x.id,cb.checked,true);
+                      }
+                    }}
+                    onChange={(e:ChangeEvent<HTMLInputElement>)=>{
+                      const native=e.nativeEvent as unknown as globalThis.MouseEvent;
+                      if(!native.shiftKey){
+                        toggleRowSelect(x.id,e.target.checked,false);
+                      }
+                    }}
+                  />
                   <i className={"fileIcon "+(cloud?t.color:"sprout")}><Icon size={17}/></i>
-                  {cloud?(
-                    <div className="fileTitle">
+                  <div className="fileTitle">
+                    {cloud?(
                       <button onClick={()=>download(x,ready).catch(e=>setNotice(e.message))}>{x.name}</button>
-                      {globalSearch&&x.folderId&&<small>{folders.find(f=>f.id===x.folderId)?.name}</small>}
-                    </div>
-                  ):(
-                    <button onClick={()=>openNote(x.id,x.publicPath)}>{x.name}</button>
-                  )}
+                    ):(
+                      <button onClick={()=>openNote(x.id,x.publicPath)}>{x.name}</button>
+                    )}
+                    {globalSearch&&x.folderId&&<small>{activeFolders.find(f=>f.id===x.folderId)?.name}</small>}
+                  </div>
                 </div>
                 <div className="visCell">
                   {ready?(
                     <button
                       type="button"
-                      disabled={Boolean(togglingId)}
+                      disabled={anyBusy}
                       className={"visPill "+(isPub?"isPublic":"isPrivate")}
                       title={isPub?"当前公开，点击改回私密":"当前私密，点击设为公开"}
                       aria-label={(isPub?"公开，点击改回私密：":"私密，点击设为公开：")+x.name}
@@ -727,11 +981,14 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
                   {cloud?(
                     <button aria-label={"下载 "+x.name} title="下载" onClick={()=>download(x,ready).catch(e=>setNotice(e.message))}><Download size={16}/></button>
                   ):(
-                    <button title="阅读" aria-label={"阅读 "+x.name} onClick={()=>openNote(x.id,x.publicPath)}><BookOpen size={16}/></button>
+                    <>
+                      <button title="阅读" aria-label={"阅读 "+x.name} onClick={()=>openNote(x.id,x.publicPath)}><BookOpen size={16}/></button>
+                      <button title="下载笔记（Markdown）" aria-label={"下载 "+x.name} onClick={()=>downloadNote(x,ready).catch(e=>setNotice(e.message))}><Download size={15}/></button>
+                    </>
                   )}
                   <button
                     className="shareBtn"
-                    disabled={Boolean(togglingId)}
+                    disabled={anyBusy}
                     title={isPub?"复制公开链接":"设为公开并获取链接"}
                     aria-label={(isPub?"复制公开链接 ":"公开分享 ")+x.name}
                     onClick={()=>handleShareItem(x)}
@@ -739,7 +996,7 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
                     {isPub?<Link2 size={14}/>:<Share2 size={14}/>}
                     <span>{isPub?"链接":"分享"}</span>
                   </button>
-                  {ready&&<button className="delBtn" title="删除" aria-label={"删除 "+x.name} onClick={()=>setRemove(x)}><Trash2 size={15}/></button>}
+                  {ready&&<button className="delBtn" disabled={anyBusy} title="删除" aria-label={"删除 "+x.name} onClick={()=>{setNote(null);setBatchLinks(null);setRemoveList([x])}}><Trash2 size={15}/></button>}
                 </div>
               </div>
             );
@@ -748,17 +1005,18 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
               {cloud?<FolderOpen size={30}/>:<NotebookPen size={30}/>}
               <strong>
                 {q?"没有匹配的结果"
-                  :category?"这个分类还没有文件"
+                  :cloud&&category?"这个分类还没有文件"
                   :ready&&visFilter==="public"?(cloud?"还没有设为公开的文件":"还没有设为公开的笔记")
                   :ready&&visFilter==="private"?(cloud?"没有私密文件":"没有私密笔记")
                   :!ready?(cloud?"暂无公开文件":"暂无公开笔记")
-                  :cloud?(folderId?"文件夹里还没有文件":folders.length?"根目录暂无散放文件":"仓库里还没有文件")
-                  :"还没有笔记"}
+                  :folderId?(cloud?"文件夹里还没有文件":"文件夹里还没有笔记")
+                  :activeFolders.length?(cloud?"根目录暂无散放文件":"根目录暂无散放笔记")
+                  :cloud?"仓库里还没有文件":"还没有笔记"}
               </strong>
               <small>
                 {q?"试试其他关键词。"
                   :!ready?"未登录状态下仅显示设为「公开」的内容，登录后可查看私密内容并自由切换公开权限。"
-                  :ready&&visFilter==="public"?"在列表里点击任意项目的「私密」标签，即可一键设为公开。"
+                  :ready&&visFilter==="public"?"在列表里点击任意项目的「私密」标签，或勾选后批量设为公开。"
                   :cloud?"拖入文件，或点此选择上传（新上传默认私密）。"
                   :"写下第一篇学习或生活笔记（新建默认私密）。"}
               </small>
@@ -781,19 +1039,87 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
     </footer>
 
     {notice&&<div className="toast" role="status">{notice}<button onClick={()=>setNotice("")} aria-label="关闭提示"><X size={16}/></button></div>}
-    {folderAction&&<FolderDialog action={folderAction} folders={folders} onClose={()=>setFolderAction(null)} onCreate={createFolder} onMove={moveFiles}/>}
-    <dialog ref={modal} onCancel={e=>{if(saving){e.preventDefault();return}setNote(null);setRemove(null)}}>
+    {folderAction&&(
+      <FolderDialog
+        action={folderAction}
+        folders={activeFolders}
+        itemLabel={unitLabel}
+        rootLabel={cloud?"仓库根目录":"博客根目录"}
+        placeholder={cloud?"例如：通信电子线路实验":"例如：课程笔记与复盘"}
+        onClose={()=>setFolderAction(null)}
+        onCreate={createFolder}
+        onMove={moveItems}
+      />
+    )}
+    <dialog ref={modal} onCancel={e=>{if(saving){e.preventDefault();return}closeModal()}}>
       <div className="dialogInner">
         <div className="dialogTop">
-          <h2>{remove?"确认删除":editing?(note?.id?"编辑笔记":"写笔记"):"阅读笔记"}</h2>
-          <button aria-label="关闭" disabled={saving} onClick={()=>{setNote(null);setRemove(null)}}><X/></button>
+          <h2>
+            {removeList?(removeList.length>1?`确认批量删除（${removeList.length} 项）`:"确认删除")
+              :batchLinks?`已汇总 ${batchLinks.length} 条公开链接`
+              :editing?(note?.id?"编辑笔记":"写笔记")
+              :"阅读笔记"}
+          </h2>
+          <button aria-label="关闭" disabled={saving} onClick={closeModal}><X/></button>
         </div>
-        {remove?(
+
+        {removeList?(
           <>
-            <p>删除「{remove.name}」后将无法恢复{remove.isPublic?"，同时会移除对应的公开副本":""}。</p>
+            {removeList.length===1?(
+              <p>删除「{removeList[0].name}」后将无法恢复{removeList[0].isPublic?"，同时会移除对应的公开副本":""}。</p>
+            ):(
+              <>
+                <p>
+                  即将永久删除所选的 <b>{removeList.length}</b> {unitLabel}
+                  {removeList.some(x=>x.isPublic)?`，其中 ${removeList.filter(x=>x.isPublic).length} 项已公开的副本也会同步移除`:""}
+                  ，此操作无法恢复。
+                </p>
+                <ul className="removePreview">
+                  {removeList.slice(0,6).map(x=><li key={x.id}>{x.name}{x.isPublic?"（公开）":""}</li>)}
+                  {removeList.length>6&&<li>… 以及另外 {removeList.length-6} 项</li>}
+                </ul>
+              </>
+            )}
             <div className="end">
-              <button className="outline" disabled={saving} onClick={()=>setRemove(null)}>取消</button>
-              <button className="danger" disabled={saving} onClick={confirmRemove}>确认删除</button>
+              <button className="outline" disabled={saving} onClick={closeModal}>取消</button>
+              <button className="danger" disabled={saving} onClick={confirmRemove}>{saving?"删除中…":removeList.length>1?`确认删除（${removeList.length}）`:"确认删除"}</button>
+            </div>
+          </>
+        ):batchLinks?(
+          <>
+            <p className="batchShareHint">所有链接均已设为公开，访客无需登录即可直接打开或下载：</p>
+            <div className="batchLinksList">
+              {batchLinks.map(item=>(
+                <div className="batchLinkRow" key={item.id}>
+                  <div className="batchLinkMeta">
+                    <strong>{item.name}</strong>
+                    <code>{item.url}</code>
+                  </div>
+                  <button
+                    type="button"
+                    className="outline miniCopyBtn"
+                    onClick={()=>copyOrPromptLink(item.url,"「"+item.name+"」的公开链接")}
+                  >
+                    <Copy size={13}/>复制
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="end">
+              <button
+                type="button"
+                className="outline"
+                onClick={()=>copyOrPromptLink(batchLinks.map(x=>x.url).join("\n"),"全部纯链接")}
+              >
+                仅复制链接
+              </button>
+              <button
+                type="button"
+                className="solid"
+                onClick={()=>copyOrPromptLink(batchLinks.map(x=>`${x.name}\n${x.url}`).join("\n\n"),"全部名称与链接")}
+              >
+                <Copy size={15}/>一键复制全部
+              </button>
             </div>
           </>
         ):note&&(editing?(
@@ -806,13 +1132,29 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
           <>
             <div className="noteReadHead">
               <h3>{note.name}</h3>
-              <span className={"visPill staticPill "+(note.isPublic?"isPublic":"isPrivate")}>
-                {note.isPublic?<Globe size={12}/>:<Lock size={12}/>}
-                <span>{note.isPublic?"公开":"私密"}</span>
-              </span>
+              {ready&&activeNoteEntry?(
+                <button
+                  type="button"
+                  disabled={anyBusy}
+                  className={"visPill "+(note.isPublic?"isPublic":"isPrivate")}
+                  onClick={()=>handleToggleVisibility(activeNoteEntry)}
+                  title={note.isPublic?"点击改回私密":"点击设为公开"}
+                >
+                  {note.isPublic?<Globe size={12}/>:<Lock size={12}/>}
+                  <span>{togglingId===activeNoteEntry.id?"同步中…":note.isPublic?"公开":"私密"}</span>
+                </button>
+              ):(
+                <span className={"visPill staticPill "+(note.isPublic?"isPublic":"isPrivate")}>
+                  {note.isPublic?<Globe size={12}/>:<Lock size={12}/>}
+                  <span>{note.isPublic?"公开":"私密"}</span>
+                </span>
+              )}
             </div>
             <article>{note.text}</article>
             <div className="end">
+              <button className="outline" onClick={()=>downloadNote(note,ready).catch(e=>setNotice(e.message))}>
+                <Download size={15}/>下载 MD
+              </button>
               {note.id&&note.isPublic&&(
                 <button className="outline" onClick={()=>copyOrPromptLink(getPublicUrl("notes",note),"公开链接")}>
                   <Link2 size={15}/>复制公开链接
