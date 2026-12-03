@@ -11,7 +11,7 @@ import {
 import {FolderDialog,type FolderAction,type Folder} from "../components/folder-dialog";
 import {
   request, readVaultData, readPublicCatalog, readPublicNote, STORAGE_QUOTA_BYTES,
-  uploadFile, download, downloadNote, downloadBatch, fetchFileBlob, previewKindFor, saveBlobLocally,
+  uploadFiles, download, downloadNote, downloadBatch, fetchFileBlob, previewKindFor, saveBlobLocally,
   setVisibility, setVisibilityBatch, deleteItemsBatch, moveItemsBatch, getPublicUrl,
   resolvePublicAssetUrls, readOwnerCoverCatalog, saveCloudCover, updateCloudCoverMeta, clearCloudCover,
   listDrops, createDrop, revokeDrop, buildDropShareUrl
@@ -568,15 +568,15 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   async function upload(all:File[]){
     if(!ready){onLogin();return;}
     if(lock.current||!all.length)return;
-    lock.current=true;setBusy(true);const failed:string[]=[];
-    for(const [index,file] of all.entries()){
-      const prefix=(index+1)+"/"+all.length+" · "+file.name;
-      setProgress(prefix);
-      try{await uploadFile(file,folderId,n=>setProgress(prefix+" · "+n+"%"))}
-      catch(e){failed.push(file.name+"（"+(e as Error).message+"）")}
+    lock.current=true;setBusy(true);setProgress("正在上传 "+all.length+" 个文件…");
+    try{
+      const {saved,failed}=await uploadFiles(all,folderId,setProgress);
+      setNotice("已上传 "+saved+" 个文件（默认私密）"+(failed.length?"；上传失败："+failed.join("、"):""));
+    }catch(err){
+      setNotice("保存文件目录失败："+(err as Error).message);
+    }finally{
+      setProgress("");setBusy(false);lock.current=false;
     }
-    setProgress("");setBusy(false);lock.current=false;
-    setNotice(failed.length?"上传失败："+failed.join("、"):"已上传 "+all.length+" 个文件（默认私密）");
     if(section==="files")await reload("files");
   }
 

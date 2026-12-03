@@ -42,10 +42,7 @@ export function getAuthMode() {
 }
 
 export function buildDropShareUrl(token) {
-    const base = typeof location !== 'undefined' && !isLocalHost()
-        ? location.origin + location.pathname
-        : (typeof location !== 'undefined' ? location.origin + location.pathname : 'https://' + owner + '.github.io/' + siteRepo + '/');
-    return base + '#drop/' + token;
+    return 'https://file-intake-7c31.pages.dev/#' + encodeURIComponent(token);
 }
 
 function isLocalHost() {
@@ -216,32 +213,6 @@ export async function createDrop(payload) {
 
 export async function revokeDrop(id) {
     await workerJson('/api/drops/' + encodeURIComponent(id), {method: 'DELETE', auth: true});
-}
-
-export async function getPublicDropInfo(token) {
-    return await workerJson('/api/drop/' + encodeURIComponent(token));
-}
-
-export async function uploadViaDrop(token, file, senderName = '') {
-    const headers = {
-        'Content-Type': 'application/octet-stream',
-        'X-File-Name': encodeURIComponent(file.name),
-    };
-    if (senderName.trim()) {
-        headers['X-Sender-Name'] = encodeURIComponent(senderName.trim());
-    }
-    const res = await workerFetch('/api/drop/' + encodeURIComponent(token) + '/upload', {
-        method: 'POST',
-        headers,
-        body: file,
-        cache: 'no-store',
-        referrerPolicy: 'no-referrer',
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-        throw new Error(data?.error || ('上传失败（' + res.status + '）'));
-    }
-    return data;
 }
 
 function toBase64(bytes) {
@@ -455,17 +426,40 @@ function entry(catalog, kind, id) {
     return found;
 }
 
-export async function uploadFile(file, folderId, progress) {
-    if (file.size > limit) throw new Error('单个文件最大为 50 MiB。');
-    const blob = await api(privateRepo, 'git/blobs', 'POST', {encoding: 'base64', content: toBase64(new Uint8Array(await file.arrayBuffer()))});
-    progress(65);
-    const id = crypto.randomUUID();
-    await change('Upload file', (catalog, changes) => {
-        if (folderId) entry(catalog, 'folders', folderId);
-        catalog.files.push({id, name: file.name, date: new Date().toISOString(), size: file.size, folderId, sha: blob.sha, isPublic: false});
-        changes.push({path: 'objects/' + id, mode: '100644', type: 'blob', sha: blob.sha});
-    });
-    progress(100);
+export async function uploadFiles(files, folderId, progress) {
+    const prepared = new Array(files.length);
+    const failed = [];
+    let cursor = 0;
+    let completed = 0;
+    async function prepareNext() {
+        while (cursor < files.length) {
+            const index = cursor++;
+            const file = files[index];
+            try {
+                if (file.size > limit) throw new Error('单个文件最大为 50 MiB。');
+                const blob = await api(privateRepo, 'git/blobs', 'POST', {
+                    encoding: 'base64', content: toBase64(new Uint8Array(await file.arrayBuffer()))
+                });
+                prepared[index] = {id: crypto.randomUUID(), name: file.name, date: new Date().toISOString(), size: file.size, folderId, sha: blob.sha, isPublic: false};
+            } catch (error) {
+                failed.push(file.name + '（' + error.message + '）');
+            }
+            progress('传输完成 ' + (++completed) + '/' + files.length);
+        }
+    }
+    await Promise.all(Array.from({length: Math.min(files.length, 2)}, prepareNext));
+    const entries = prepared.filter(Boolean);
+    if (entries.length) {
+        progress('正在保存 ' + entries.length + ' 个文件到目录…');
+        await change('Upload ' + entries.length + ' files', (catalog, changes) => {
+            if (folderId) entry(catalog, 'folders', folderId);
+            for (const item of entries) {
+                catalog.files.push(item);
+                changes.push({path: 'objects/' + item.id, mode: '100644', type: 'blob', sha: item.sha});
+            }
+        });
+    }
+    return {saved: entries.length, failed};
 }
 
 async function removeManyFromPublicSite(kind, itemsToRemove, allFolders) {

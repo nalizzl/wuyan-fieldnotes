@@ -2,8 +2,8 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {KeyRound, ShieldCheck, Cloud, ExternalLink, X} from 'lucide-react';
 import Home from './Home';
-import DropPage from './DropPage';
 import {
+    buildDropShareUrl,
     CF_SECRETS_URL,
     checkCloudAuthStatus,
     getAuthMode,
@@ -108,6 +108,7 @@ function App() {
     // Auto-restore cloud session first (works across refreshes & 7-day remembered devices), then legacy PAT tab session
     useEffect(() => {
         if (dropToken) {
+            location.replace(buildDropShareUrl(dropToken));
             setRestoring(false);
             return;
         }
@@ -152,7 +153,7 @@ function App() {
     }, [dropToken]);
 
     if (dropToken) {
-        return <DropPage token={dropToken}/>;
+        return <p>正在打开收件箱…</p>;
     }
 
     async function handleCloudLoginSubmit(e: React.FormEvent) {

@@ -1,0 +1,11 @@
+{
+    "name": "file-intake-7c31",
+    "compatibility_date": "2026-12-03",
+    "pages_build_output_dir": "./dist",
+    "services": [
+        {
+            "binding": "VAULT",
+            "service": "wuyan-vault-api"
+        }
+    ]
+}

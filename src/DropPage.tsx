@@ -2,14 +2,13 @@
 import {useEffect, useRef, useState, type DragEvent} from "react";
 import {
   Layers, CloudUpload, CheckCircle2, AlertCircle, Clock,
-  FolderOpen, ShieldCheck, RefreshCw, FileUp
+  ShieldCheck, RefreshCw, FileUp
 } from "lucide-react";
-import {getPublicDropInfo, uploadViaDrop} from "./storage";
+import {getPublicDropInfo, uploadViaDrop} from "../intake/client";
 
 type DropMeta = {
   title: string;
   note: string;
-  folderName: string;
   expiresAt: string;
   maxFiles: number;
   maxFileMb: number;
@@ -147,7 +146,7 @@ export default function DropPage({token}: {token: string}) {
           <div className="dropBrandRow">
             <span className="brandicon"><Layers size={20}/></span>
             <div>
-              <strong>戊炎空间 · 仅上传收件箱</strong>
+              <strong>文件收件箱</strong>
               <small>FILE DROP · 只接收文件，无法查看他人或主人文件</small>
             </div>
           </div>
@@ -169,9 +168,6 @@ export default function DropPage({token}: {token: string}) {
                 <h1>{meta.title}</h1>
                 {meta.note && <p className="dropNote">{meta.note}</p>}
                 <div className="dropMetaPills">
-                  {meta.folderName && (
-                    <span className="dropMetaChip"><FolderOpen size={13}/>归档至：{meta.folderName}</span>
-                  )}
                   <span className="dropMetaChip"><Clock size={13}/>{formatExpiry(meta.expiresAt)}</span>
                   <span className="dropMetaChip">
                     <FileUp size={13}/>
