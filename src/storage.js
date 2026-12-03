@@ -41,7 +41,7 @@ export function getAuthMode() {
     return authMode;
 }
 
-export function buildDropShareUrl(token) {
+export function legacyDropUrl(token) {
     return 'https://file-intake-7c31.pages.dev/#' + encodeURIComponent(token);
 }
 
@@ -201,14 +201,30 @@ export function logout() {
     }
 }
 
+async function privateDropBase() {
+    const config = await api(privateRepo, 'contents/settings/intake.json', 'GET', undefined, true);
+    const {baseUrl} = JSON.parse(await config.text());
+    const url = new URL(baseUrl);
+    if (url.protocol !== 'https:' || !url.pathname.endsWith('/') || url.search || url.hash) {
+        throw new Error('收件地址配置无效。');
+    }
+    return url.href;
+}
+
+function withDropLink(drop, base) {
+    if (!/^drop_[a-f0-9]{36}$/.test(drop.token)) throw new Error('收件码无效。');
+    return {...drop, shareUrl: base + drop.token.slice(5)};
+}
+
 export async function listDrops() {
-    const data = await workerJson('/api/drops', {auth: true});
-    return Array.isArray(data.drops) ? data.drops : [];
+    const [base, data] = await Promise.all([privateDropBase(), workerJson('/api/drops', {auth: true})]);
+    return (data.drops || []).map(drop => withDropLink(drop, base));
 }
 
 export async function createDrop(payload) {
+    const base = await privateDropBase();
     const data = await workerJson('/api/drops', {method: 'POST', auth: true, body: payload});
-    return data.drop;
+    return withDropLink(data.drop, base);
 }
 
 export async function revokeDrop(id) {

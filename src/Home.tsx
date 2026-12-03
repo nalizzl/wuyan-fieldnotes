@@ -14,7 +14,7 @@ import {
   uploadFiles, download, downloadNote, downloadBatch, fetchFileBlob, previewKindFor, saveBlobLocally,
   setVisibility, setVisibilityBatch, deleteItemsBatch, moveItemsBatch, getPublicUrl,
   resolvePublicAssetUrls, readOwnerCoverCatalog, saveCloudCover, updateCloudCoverMeta, clearCloudCover,
-  listDrops, createDrop, revokeDrop, buildDropShareUrl
+  listDrops, createDrop, revokeDrop
 } from "./storage";
 import {
   prepareHeroCover, normalizeCoverMeta, resolveCoverMode,
@@ -27,6 +27,7 @@ type ShareLinkItem={id:string,name:string,url:string};
 type DropRecord={
   id:string;
   token:string;
+  shareUrl:string;
   title:string;
   note:string;
   folderId:string;
@@ -513,7 +514,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     setBatchLinks(null);
     const currentFolder=section==="files"?folders.find(f=>f.id===folderId):undefined;
     setDropFolderId(currentFolder?currentFolder.id:"");
-    setDropTitle(currentFolder?`${currentFolder.name} · 收件箱`:"文件收集箱");
+    setDropTitle("文件收集箱");
     setDropNote("");
     setDropError("");
     setDropManagerOpen(true);
@@ -540,7 +541,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
       });
       setDrops(curr=>[created,...curr.filter(d=>d.id!==created.id)]);
       setDropNote("");
-      const shareUrl=buildDropShareUrl(created.token);
+      const shareUrl=created.shareUrl;
       await copyOrPromptLink(shareUrl,"仅上传收件链接");
     }catch(err){
       setDropError((err as Error).message||"生成收件链接失败");
@@ -1509,7 +1510,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
                 ):(
                   <div className="dropList">
                     {drops.map(d=>{
-                      const shareUrl=buildDropShareUrl(d.token);
+                      const shareUrl=d.shareUrl;
                       const isRevoking=dropRevokingId===d.id;
                       return (
                         <div className="dropItemCard" key={d.id}>

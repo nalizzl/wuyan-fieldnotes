@@ -3,7 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {KeyRound, ShieldCheck, Cloud, ExternalLink, X} from 'lucide-react';
 import Home from './Home';
 import {
-    buildDropShareUrl,
+    legacyDropUrl,
     CF_SECRETS_URL,
     checkCloudAuthStatus,
     getAuthMode,
@@ -108,7 +108,7 @@ function App() {
     // Auto-restore cloud session first (works across refreshes & 7-day remembered devices), then legacy PAT tab session
     useEffect(() => {
         if (dropToken) {
-            location.replace(buildDropShareUrl(dropToken));
+            location.replace(legacyDropUrl(dropToken));
             setRestoring(false);
             return;
         }
