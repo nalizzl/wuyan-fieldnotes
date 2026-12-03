@@ -20,9 +20,9 @@ type Note={id?:string,name:string,text:string};
 type Section="files"|"notes";
 
 const types=[
-  {name:"文档资料",short:"DOCS",icon:FileText,color:"sky",ext:/^(pdf|docx?|pptx?|xlsx?|txt|md|csv|rtf|epub|od[tps])$/i},
-  {name:"图片素材",short:"IMAGES",icon:ImageIcon,color:"mint",ext:/^(jpe?g|png|gif|webp|svg|heic|heif|bmp|tiff?|avif|raw)$/i},
-  {name:"影音文件",short:"MEDIA",icon:Clapperboard,color:"apricot",ext:/^(mp[34]|mov|wav|m4[av]|aac|flac|ogg|avi|webm|mkv)$/i},
+  {name:"文档资料",short:"DOCS",icon:FileText,color:"cobalt",ext:/^(pdf|docx?|pptx?|xlsx?|txt|md|csv|rtf|epub|od[tps])$/i},
+  {name:"图片素材",short:"IMAGES",icon:ImageIcon,color:"jade",ext:/^(jpe?g|png|gif|webp|svg|heic|heif|bmp|tiff?|avif|raw)$/i},
+  {name:"影音文件",short:"MEDIA",icon:Clapperboard,color:"rose",ext:/^(mp[34]|mov|wav|m4[av]|aac|flac|ogg|avi|webm|mkv)$/i},
   {name:"其他文件",short:"OTHERS",icon:Package,color:"iris",ext:/.*/}
 ];
 const typeOf=(s:string)=>{const ext=s.includes(".")?s.split(".").pop()||"":"";return types.find(t=>t.ext.test(ext))!};
@@ -38,58 +38,59 @@ function DefaultHeroArtwork({cloud}:{cloud:boolean}){
     <div className="heroDefaultArt" aria-hidden="true">
       <svg className="heroArtSvg" viewBox="0 0 640 400" preserveAspectRatio="xMidYMid slice">
         <defs>
-          <linearGradient id="wuyan-sky" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor={cloud?"#dff4ff":"#e8f2ff"}/>
-            <stop offset="52%" stopColor={cloud?"#e3fbf2":"#f3ebff"}/>
-            <stop offset="100%" stopColor={cloud?"#fff0e1":"#ffeede"}/>
+          <linearGradient id="wuyan-base" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor={cloud?"#cfdfff":"#d8d4ff"}/>
+            <stop offset="48%" stopColor={cloud?"#e3dcff":"#d2ebff"}/>
+            <stop offset="100%" stopColor={cloud?"#ffdce8":"#d6f6e7"}/>
           </linearGradient>
-          <radialGradient id="wuyan-orb-a" cx="28%" cy="24%" r="48%">
-            <stop offset="0%" stopColor="#60c8ff" stopOpacity="0.62"/>
-            <stop offset="100%" stopColor="#60c8ff" stopOpacity="0"/>
+          <radialGradient id="wuyan-prism-a" cx="18%" cy="20%" r="54%">
+            <stop offset="0%" stopColor="#5b8cff" stopOpacity="0.72"/>
+            <stop offset="100%" stopColor="#5b8cff" stopOpacity="0"/>
           </radialGradient>
-          <radialGradient id="wuyan-orb-b" cx="76%" cy="30%" r="46%">
-            <stop offset="0%" stopColor="#6ce3be" stopOpacity="0.58"/>
-            <stop offset="100%" stopColor="#6ce3be" stopOpacity="0"/>
+          <radialGradient id="wuyan-prism-b" cx="84%" cy="22%" r="50%">
+            <stop offset="0%" stopColor="#ff7da6" stopOpacity="0.62"/>
+            <stop offset="100%" stopColor="#ff7da6" stopOpacity="0"/>
           </radialGradient>
-          <radialGradient id="wuyan-orb-c" cx="62%" cy="82%" r="50%">
-            <stop offset="0%" stopColor="#ffb784" stopOpacity="0.52"/>
-            <stop offset="100%" stopColor="#ffb784" stopOpacity="0"/>
+          <radialGradient id="wuyan-prism-c" cx="76%" cy="84%" r="52%">
+            <stop offset="0%" stopColor="#4ade9d" stopOpacity="0.58"/>
+            <stop offset="100%" stopColor="#4ade9d" stopOpacity="0"/>
           </radialGradient>
-          <radialGradient id="wuyan-orb-d" cx="20%" cy="84%" r="44%">
-            <stop offset="0%" stopColor="#a5a4ff" stopOpacity="0.46"/>
-            <stop offset="100%" stopColor="#a5a4ff" stopOpacity="0"/>
+          <radialGradient id="wuyan-prism-d" cx="24%" cy="88%" r="48%">
+            <stop offset="0%" stopColor="#9b7eff" stopOpacity="0.56"/>
+            <stop offset="100%" stopColor="#9b7eff" stopOpacity="0"/>
           </radialGradient>
-          <linearGradient id="wuyan-wave-1" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.62"/>
-            <stop offset="100%" stopColor="#bae6fd" stopOpacity="0.22"/>
+          <linearGradient id="wuyan-ribbon-1" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.72"/>
+            <stop offset="45%" stopColor="#c7d8ff" stopOpacity="0.30"/>
+            <stop offset="100%" stopColor="#ffd3e5" stopOpacity="0.46"/>
           </linearGradient>
-          <linearGradient id="wuyan-wave-2" x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="#a7f3d0" stopOpacity="0.42"/>
-            <stop offset="55%" stopColor="#ffffff" stopOpacity="0.54"/>
-            <stop offset="100%" stopColor="#fed7aa" stopOpacity="0.34"/>
+          <linearGradient id="wuyan-ribbon-2" x1="0%" y1="100%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#b8f5da" stopOpacity="0.48"/>
+            <stop offset="52%" stopColor="#ffffff" stopOpacity="0.64"/>
+            <stop offset="100%" stopColor="#d6ccff" stopOpacity="0.34"/>
           </linearGradient>
         </defs>
-        <rect width="640" height="400" fill="url(#wuyan-sky)"/>
-        <rect width="640" height="400" fill="url(#wuyan-orb-a)"/>
-        <rect width="640" height="400" fill="url(#wuyan-orb-b)"/>
-        <rect width="640" height="400" fill="url(#wuyan-orb-c)"/>
-        <rect width="640" height="400" fill="url(#wuyan-orb-d)"/>
-        <path d="M-20 268 C120 198, 250 318, 412 240 C515 190, 580 218, 660 176 L660 420 L-20 420 Z" fill="url(#wuyan-wave-1)"/>
-        <path d="M-20 316 C155 256, 300 356, 476 286 C552 256, 608 268, 660 248 L660 420 L-20 420 Z" fill="url(#wuyan-wave-2)"/>
-        <circle cx="486" cy="112" r="56" fill="#ffffff" fillOpacity="0.46"/>
-        <circle cx="486" cy="112" r="36" fill="#fff7ed" fillOpacity="0.72"/>
+        <rect width="640" height="400" fill="url(#wuyan-base)"/>
+        <rect width="640" height="400" fill="url(#wuyan-prism-a)"/>
+        <rect width="640" height="400" fill="url(#wuyan-prism-b)"/>
+        <rect width="640" height="400" fill="url(#wuyan-prism-c)"/>
+        <rect width="640" height="400" fill="url(#wuyan-prism-d)"/>
+        <path d="M-40 164 C110 72, 260 228, 434 118 C535 54, 608 78, 680 42 L680 264 C560 318, 420 210, 266 286 C140 348, 36 300, -40 260 Z" fill="url(#wuyan-ribbon-1)"/>
+        <path d="M-30 330 C130 236, 290 364, 470 256 C552 206, 616 218, 670 194 L670 430 L-30 430 Z" fill="url(#wuyan-ribbon-2)"/>
+        <circle cx="512" cy="108" r="70" fill="#ffffff" fillOpacity="0.28"/>
+        <circle cx="512" cy="108" r="42" fill="#ffffff" fillOpacity="0.48"/>
       </svg>
       <div className="heroFloatStack">
         <div className="heroMiniCard cardA">
-          <span className="miniDot sky"/>
+          <span className="miniDot cobalt"/>
           <div className="miniLines"><i/><i/></div>
         </div>
         <div className="heroMiniCard cardB">
-          <span className="miniDot mint"/>
+          <span className="miniDot rose"/>
           <div className="miniLines"><i/><i/></div>
         </div>
         <div className="heroMiniCard cardC">
-          <span className="miniDot apricot"/>
+          <span className="miniDot jade"/>
           <div className="miniLines"><i/><i/></div>
         </div>
       </div>
@@ -289,7 +290,29 @@ export default function Home({ready,onLogin}:{ready:boolean,onLogin:()=>void}){
 
   return <>
     <div className="ambientBg" aria-hidden="true">
-      <span className="orb orbSky"/><span className="orb orbMint"/><span className="orb orbApricot"/><span className="orb orbIris"/>
+      <svg className="ambientRibbons" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
+        <defs>
+          <linearGradient id="bg-silk-a" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#6a95ff" stopOpacity="0.46"/>
+            <stop offset="52%" stopColor="#b094ff" stopOpacity="0.34"/>
+            <stop offset="100%" stopColor="#ff92b6" stopOpacity="0.40"/>
+          </linearGradient>
+          <linearGradient id="bg-silk-b" x1="100%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor="#6de3b2" stopOpacity="0.42"/>
+            <stop offset="50%" stopColor="#8eb8ff" stopOpacity="0.30"/>
+            <stop offset="100%" stopColor="#ffe08c" stopOpacity="0.32"/>
+          </linearGradient>
+          <linearGradient id="bg-silk-c" x1="0%" y1="50%" x2="100%" y2="50%">
+            <stop offset="0%" stopColor="#9e87ff" stopOpacity="0.30"/>
+            <stop offset="55%" stopColor="#ff9db9" stopOpacity="0.32"/>
+            <stop offset="100%" stopColor="#72dfae" stopOpacity="0.36"/>
+          </linearGradient>
+        </defs>
+        <path d="M-120 260 C220 90, 540 360, 880 180 C1140 42, 1340 120, 1560 70 L1560 390 C1280 460, 1020 310, 720 430 C420 550, 160 440, -120 490 Z" fill="url(#bg-silk-a)"/>
+        <path d="M-100 660 C240 500, 560 760, 920 590 C1180 470, 1360 540, 1560 470 L1560 960 L-100 960 Z" fill="url(#bg-silk-b)"/>
+        <path d="M180 -60 C460 150, 740 80, 1060 280 C1260 400, 1390 360, 1540 320 L1540 540 C1280 610, 1020 480, 740 560 C420 650, 180 480, -80 560 L-80 -60 Z" fill="url(#bg-silk-c)"/>
+      </svg>
+      <span className="orb orbCobalt"/><span className="orb orbRose"/><span className="orb orbJade"/><span className="orb orbIris"/><span className="orb orbSun"/>
     </div>
     <header>
       <div className="navwrap">
