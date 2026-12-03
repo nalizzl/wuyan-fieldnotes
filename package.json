@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "",
   "scripts": {
-    "build": "esbuild src/main.tsx --bundle --jsx=automatic --minify --outfile=docs/app.js"
+    "build": "esbuild src/main.tsx --bundle --jsx=automatic --minify --outfile=docs/app.js && node build-reader.mjs"
   },
   "keywords": [],
   "author": "",
@@ -12,6 +12,7 @@
   "dependencies": {
     "esbuild": "^0.28.2",
     "lucide-react": "^1.87.0",
+    "pdfjs-dist": "4.10.38",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   }

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; font-src 'self' blob:; connect-src 'self' blob: https://raw.githubusercontent.com; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'">
+    <title>PDF 阅读 · 戊炎空间</title>
+    <link rel="icon" href="./favicon.svg">
+    <link rel="stylesheet" href="./reader.css">
+</head>
+<body>
+    <nav aria-label="PDF 翻页">
+        <button id="prev" disabled>上一页</button>
+        <span id="status" role="status">正在打开 PDF…</span>
+        <button id="next" disabled>下一页</button>
+    </nav>
+    <main><canvas hidden aria-label="PDF 页面"></canvas></main>
+    <script type="module" src="./reader.js"></script>
+</body>
+</html>

@@ -1570,7 +1570,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
                   <small>{preview.error}</small>
                 </div>
               ):preview.kind==="pdf"&&preview.url?(
-                <iframe className="previewFrame" src={preview.url} title={"预览 "+preview.item.name}/>
+                <iframe className="previewFrame" src={"./reader.html#blob="+encodeURIComponent(preview.url)} title={"预览 "+preview.item.name}/>
               ):preview.kind==="image"&&preview.url?(
                 <img className="previewImage" src={preview.url} alt={preview.item.name}/>
               ):preview.kind==="video"&&preview.url?(
@@ -1596,8 +1596,10 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
             </div>
             <div className="end previewFooter">
               {preview.url&&(
-                <a className="outline" href={preview.url} target="_blank" rel="noreferrer">
-                  <ExternalLink size={15}/>新窗口打开
+                <a className="outline"
+                  href={preview.kind==="pdf"?"./reader.html#"+(preview.item.isPublic?"file="+encodeURIComponent(preview.item.id):"blob="+encodeURIComponent(preview.url)):preview.url}
+                  target={preview.kind==="pdf"&&preview.item.isPublic?"_self":"_blank"} rel="noreferrer">
+                  <ExternalLink size={15}/>{preview.kind==="pdf"?"独立阅读":"新窗口打开"}
                 </a>
               )}
               {preview.item.isPublic&&(
