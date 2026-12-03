@@ -974,6 +974,86 @@ main { padding-top: 28px; }
 }
 .clear:hover { background: rgba(255, 255, 255, 0.86); }
 
+/* Visibility filter segmented pill & row private/public badges */
+.visTabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  height: 38px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.34);
+  backdrop-filter: blur(18px) saturate(185%);
+  -webkit-backdrop-filter: blur(18px) saturate(185%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-btn);
+}
+.visTabs button {
+  height: 100%;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+.visTabs button:hover { color: var(--accent-deep); }
+.visTabs button.active {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.86), rgba(255, 255, 255, 0.56));
+  color: var(--accent-deep);
+  box-shadow: 0 3px 10px -4px rgba(18, 102, 60, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+.visCell { display: flex; align-items: center; }
+
+.visPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 630;
+  white-space: nowrap;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.visPill.isPrivate {
+  color: var(--ink-soft);
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.66), rgba(236, 242, 239, 0.48));
+  border: 1px solid rgba(128, 152, 142, 0.32);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.90);
+}
+.visPill.isPrivate:not(.staticPill):hover {
+  color: var(--accent-deep);
+  border-color: rgba(36, 168, 105, 0.52);
+  background: linear-gradient(150deg, rgba(224, 252, 236, 0.85), rgba(255, 255, 255, 0.72));
+  transform: translateY(-1px);
+}
+.visPill.isPublic {
+  color: var(--accent-deep);
+  background: linear-gradient(150deg, rgba(214, 250, 228, 0.82), rgba(226, 244, 255, 0.62));
+  border: 1px solid rgba(56, 194, 128, 0.45);
+  box-shadow: 0 4px 12px -6px rgba(24, 169, 95, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+.visPill.isPublic:not(.staticPill):hover {
+  background: linear-gradient(150deg, rgba(255, 242, 234, 0.88), rgba(255, 255, 255, 0.74));
+  color: #b45324;
+  border-color: rgba(223, 114, 63, 0.46);
+  transform: translateY(-1px);
+}
+.visPill.staticPill { cursor: default; }
+
+.noteReadHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.noteReadHead h3 { margin: 0; }
+
 /* Folder Toolbar & Grid */
 .folderTools, .folderPath, .checkAll, .folderGrid a {
   display: flex;
@@ -1078,7 +1158,7 @@ main { padding-top: 28px; }
 
 .tablehead, .row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 13% 16% 136px;
+  grid-template-columns: minmax(0, 1fr) 96px 11% 14% 132px;
   align-items: center;
   gap: 10px;
   padding: 13px 22px;
@@ -1417,8 +1497,10 @@ dialog::backdrop {
   .search input { width: 100%; min-width: 0; }
   .clear { order: 3; }
 
-  .tablehead, .row { grid-template-columns: minmax(0, 1fr) 108px; gap: 6px; padding: 11px 14px; }
-  .row > span, .tablehead > span:nth-child(2), .tablehead > span:nth-child(3) { display: none; }
+  .tablehead, .row { grid-template-columns: minmax(0, 1fr) auto 94px; gap: 6px; padding: 11px 14px; }
+  .row > .metaCell, .tablehead > span:nth-child(3), .tablehead > span:nth-child(4) { display: none; }
+  .visTabs { width: 100%; justify-content: space-between; }
+  .visTabs button { flex: 1; }
   .rowActions { gap: 2px; }
   .rowActions .shareBtn span { display: none; }
   .rowActions .shareBtn { padding: 6px; }
