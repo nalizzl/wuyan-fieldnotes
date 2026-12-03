@@ -328,6 +328,11 @@ export async function readPublicCatalog() {
     }
 }
 
+export async function readOwnerCoverCatalog() {
+    const file = await api(siteRepo, 'contents/' + publicIndexPath + '?ref=main', 'GET', undefined, true);
+    return JSON.parse(await file.text()).covers || {};
+}
+
 export async function saveCloudCover(slot, coverData) {
     const ext = (coverData.ext || 'webp').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'webp';
     const nextPath = 'docs/public/covers/' + slot + '.' + ext;

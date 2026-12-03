@@ -13,7 +13,7 @@ import {
   request, readVaultData, readPublicCatalog, readPublicNote, STORAGE_QUOTA_BYTES,
   uploadFile, download, downloadNote, downloadBatch, fetchFileBlob, previewKindFor, saveBlobLocally,
   setVisibility, setVisibilityBatch, deleteItemsBatch, moveItemsBatch, getPublicUrl,
-  resolvePublicAssetUrls, saveCloudCover, updateCloudCoverMeta, clearCloudCover,
+  resolvePublicAssetUrls, readOwnerCoverCatalog, saveCloudCover, updateCloudCoverMeta, clearCloudCover,
   listDrops, createDrop, revokeDrop, buildDropShareUrl
 } from "./storage";
 import {
@@ -191,11 +191,22 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     return ()=>{document.removeEventListener("mousedown",onDown);document.removeEventListener("keydown",onKey)};
   },[sortOpen]);
 
+  // A refresh started before or during a cover edit must not replace that edit.
+  const coverRevision=useRef(0);
+  function markCoverBusy(value:boolean){
+    coverRevision.current++;
+    setCoverBusy(value);
+  }
   const syncCoversFromPublic=useCallback((pubCovers:{files?:Partial<HeroCover>|null,notes?:Partial<HeroCover>|null}|undefined)=>{
     if(!pubCovers)return;
-    setCovers({
-      files:normalizeCoverMeta(pubCovers.files,resolvePublicAssetUrls),
-      notes:normalizeCoverMeta(pubCovers.notes,resolvePublicAssetUrls),
+    setCovers(current=>{
+      function resolve(slot:Section){
+        const next=normalizeCoverMeta(pubCovers?.[slot],resolvePublicAssetUrls);
+        const previous=current[slot];
+        if(previous&&next&&previous.path===next.path&&previous.updatedAt===next.updatedAt)return previous;
+        return next;
+      }
+      return {files:resolve("files"),notes:resolve("notes")};
     });
   },[]);
 
@@ -206,7 +217,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     if(!file||coverBusy)return;
     const slot=section;
     const prevCover=covers[slot];
-    setCoverBusy(true);
+    markCoverBusy(true);
     try{
       const prepared=await prepareHeroCover(file);
       // Show optimistic preview right away while syncing to GitHub
@@ -222,7 +233,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
       setCovers(curr=>({...curr,[slot]:prevCover}));
       setNotice((err as Error).message||"封面同步云端失败");
     }finally{
-      setCoverBusy(false);
+      markCoverBusy(false);
     }
   }
 
@@ -235,7 +246,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     const nextFit=order[(order.indexOf(current.fit)+1)%order.length];
     const next={...current,fit:nextFit};
     setCovers(curr=>({...curr,[slot]:next}));
-    setCoverBusy(true);
+    markCoverBusy(true);
     try{
       await updateCloudCoverMeta(slot,{fit:nextFit});
       setNotice(`已同步显示模式：${fitLabels[nextFit]}`);
@@ -243,7 +254,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
       setCovers(curr=>({...curr,[slot]:current}));
       setNotice((err as Error).message);
     }finally{
-      setCoverBusy(false);
+      markCoverBusy(false);
     }
   }
 
@@ -256,7 +267,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     const nextPos=order[(order.indexOf(current.pos)+1)%order.length];
     const next={...current,pos:nextPos};
     setCovers(curr=>({...curr,[slot]:next}));
-    setCoverBusy(true);
+    markCoverBusy(true);
     try{
       await updateCloudCoverMeta(slot,{pos:nextPos});
       setNotice(`已同步裁切对齐：${posLabels[nextPos]}`);
@@ -264,7 +275,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
       setCovers(curr=>({...curr,[slot]:current}));
       setNotice((err as Error).message);
     }finally{
-      setCoverBusy(false);
+      markCoverBusy(false);
     }
   }
 
@@ -274,7 +285,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     const slot=section;
     const prevCover=covers[slot];
     setCovers(curr=>({...curr,[slot]:null}));
-    setCoverBusy(true);
+    markCoverBusy(true);
     try{
       await clearCloudCover(slot);
       setNotice(`已清除云端${slot==="files"?"文件仓库":"个人博客"}封面，恢复默认玻璃视觉`);
@@ -282,7 +293,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
       setCovers(curr=>({...curr,[slot]:prevCover}));
       setNotice((err as Error).message);
     }finally{
-      setCoverBusy(false);
+      markCoverBusy(false);
     }
   }
 
@@ -375,6 +386,8 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
 
   const reload=useCallback(async(kind:Section)=>{
     if(restoring){setLoadError("正在恢复登录状态…");setLoaded(false);return;}
+    const revision=coverRevision.current;
+    const canSyncCover=()=>revision===coverRevision.current&&revision%2===0;
     const token=++seq.current;setLoadError("");setLoaded(false);
     try{
       if(!ready){
@@ -384,18 +397,24 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
         setNotes(pub.notes);
         setFolders(pub.folders.sort((a:Folder,b:Folder)=>a.name.localeCompare(b.name,"zh")));
         setNoteFolders(pub.noteFolders.sort((a:Folder,b:Folder)=>a.name.localeCompare(b.name,"zh")));
-        syncCoversFromPublic(pub.covers);
+        if(canSyncCover())syncCoversFromPublic(pub.covers);
         setRepoDiskBytes(0);
         setLoaded(true);
         return;
       }
-      const [vault,pub]=await Promise.all([readVaultData(),readPublicCatalog().catch(()=>null)]);
+      const [vault,ownerCovers]=await Promise.all([
+        readVaultData(),
+        readOwnerCoverCatalog().catch(async()=>{
+          if(revision!==0)return null;
+          return (await readPublicCatalog().catch(()=>null))?.covers;
+        }),
+      ]);
       if(token!==seq.current)return;
       setFiles(vault.files.map((f:Entry)=>({...f,folderId:f.folderId??"",isPublic:Boolean(f.isPublic)})));
       setNotes(vault.notes.map((n:Entry)=>({...n,folderId:n.folderId??"",isPublic:Boolean(n.isPublic)})));
       setFolders(vault.folders.sort((a:Folder,b:Folder)=>a.name.localeCompare(b.name,"zh")));
       setNoteFolders(vault.noteFolders.sort((a:Folder,b:Folder)=>a.name.localeCompare(b.name,"zh")));
-      if(pub?.covers)syncCoversFromPublic(pub.covers);
+      if(ownerCovers&&canSyncCover())syncCoversFromPublic(ownerCovers);
       setRepoDiskBytes(vault.repoDiskBytes);
       setLoaded(true);
     }catch(err){if(token===seq.current)setLoadError((err as Error).message)}
@@ -905,14 +924,14 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
                     src={cover.src}
                     alt=""
                     aria-hidden="true"
-                    onError={e=>{if(cover.fallbackSrc&&e.currentTarget.src!==cover.fallbackSrc)e.currentTarget.src=cover.fallbackSrc}}
+                    onError={e=>{if(cover.fallbackSrc&&e.currentTarget.getAttribute('src')!==cover.fallbackSrc)e.currentTarget.src=cover.fallbackSrc}}
                   />
                 )}
                 <img
                   className="heroImgMain"
                   src={cover.src}
                   alt={cover.name||"主卡片自定义图片"}
-                  onError={e=>{if(cover.fallbackSrc&&e.currentTarget.src!==cover.fallbackSrc)e.currentTarget.src=cover.fallbackSrc}}
+                  onError={e=>{if(cover.fallbackSrc&&e.currentTarget.getAttribute('src')!==cover.fallbackSrc)e.currentTarget.src=cover.fallbackSrc}}
                 />
               </>
             ):(
