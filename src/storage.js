@@ -32,6 +32,10 @@ export async function login(token) {
     }
 }
 
+export function logout() {
+    credential = '';
+}
+
 function toBase64(bytes) {
     const parts = [];
     for (let offset = 0; offset < bytes.length; offset += 24576) {

@@ -5,7 +5,7 @@ import {
   Image as ImageIcon,Clapperboard,Package,Upload,Search,Download,
   Trash2,X,Plus,AlignLeft,CloudUpload,RefreshCw,NotebookPen,
   ChevronDown,Folder as FolderIcon,FolderPlus,FolderInput,ChevronRight,
-  ImagePlus,RotateCcw,Maximize2,Minimize2,SlidersHorizontal,Sparkles,Share2,Check
+  ImagePlus,RotateCcw,Maximize2,Minimize2,SlidersHorizontal,Share2,Check
 } from "lucide-react";
 
 import {FolderDialog,type FolderAction,type Folder} from "../components/folder-dialog";
@@ -98,7 +98,7 @@ function DefaultHeroArtwork({cloud}:{cloud:boolean}){
   );
 }
 
-export default function Home({ready,onLogin}:{ready:boolean,onLogin:()=>void}){
+export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}:{ready:boolean,hasSavedVault?:boolean,restoring?:boolean,onLogin:()=>void}){
   const [section,setSection]=useState<Section>("files"),[files,setFiles]=useState<Entry[]>([]),[notes,setNotes]=useState<Entry[]>([]);
   const [category,setCat]=useState(""),[q,setQ]=useState(""),[sort,setSort]=useState("date"),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[loadError,setLoadError]=useState("");
   const [progress,setProgress]=useState(""),[notice,setNotice]=useState(""),[drag,setDrag]=useState(false),[remove,setRemove]=useState<Entry|null>(null),[note,setNote]=useState<Note|null>(null),[editing,setEditing]=useState(false),[saving,setSaving]=useState(false);
@@ -173,7 +173,7 @@ export default function Home({ready,onLogin}:{ready:boolean,onLogin:()=>void}){
   }
 
   const reload=useCallback(async(kind:Section)=>{
-    if(!ready){setLoadError("登录后可管理私人文件和笔记。");return;}
+    if(!ready){setLoadError(restoring?"正在恢复登录状态…":hasSavedVault?"本机已加密保存令牌，输入短口令即可解锁私人仓库。":"登录后可管理私人文件和笔记。");return;}
     const token=++seq.current;setLoadError("");setLoaded(false);
     try{
       if(kind==="files"){
@@ -187,7 +187,7 @@ export default function Home({ready,onLogin}:{ready:boolean,onLogin:()=>void}){
       }
       setLoaded(true);
     }catch(err){if(token===seq.current)setLoadError((err as Error).message)}
-  },[ready]);
+  },[ready,hasSavedVault,restoring]);
 
   const directoryScroll=useRef<number|null>(null);
   const listingTitle=useRef<HTMLHeadingElement>(null);
@@ -322,8 +322,8 @@ export default function Home({ready,onLogin}:{ready:boolean,onLogin:()=>void}){
           <a href="#files" className={cloud?"active":""}><HardDrive/>文件仓库</a>
           <a href="#blog" className={!cloud?"active":""}><BookOpen/>个人博客</a>
         </nav>
-        <span className={"private"+(ready?" online":"")}><LockKeyhole size={14}/>{ready?"已连接私人库":"私人空间"}</span>
-        <button className="outline navAuth" onClick={onLogin}>{ready?"退出":"登录"}</button>
+        <span className={"private"+(ready?" online":"")}><LockKeyhole size={14}/>{ready?"已连接私人库":hasSavedVault?"口令已锁定":"私人空间"}</span>
+        <button className="outline navAuth" disabled={restoring} onClick={onLogin}>{restoring?"恢复中…":ready?(hasSavedVault?"锁定":"退出"):(hasSavedVault?"解锁":"登录")}</button>
       </div>
     </header>
 
@@ -343,10 +343,6 @@ export default function Home({ready,onLogin}:{ready:boolean,onLogin:()=>void}){
           </div>
           <div className="heroMeta">
             <span className="heroMark"><i/>WUYAN ARCHIVE</span>
-            <span className="heroPillStat">
-              <Sparkles size={13}/>
-              {loaded?(cloud?`${files.length} 个文件 · ${folders.length} 个目录`:`${notes.length} 篇笔记`):"支持自选封面插图"}
-            </span>
           </div>
         </div>
 
@@ -538,10 +534,12 @@ export default function Home({ready,onLogin}:{ready:boolean,onLogin:()=>void}){
           {loadError?(
             <div className="empty">
               <p>{loadError}</p>
-              <div className="emptyBtns">
-                <button className="outline" onClick={()=>reload(section)}>重新加载</button>
-                {loadError.includes("登录")&&<button className="solid" onClick={onLogin}>登录私人仓库</button>}
-              </div>
+              {!restoring&&(
+                <div className="emptyBtns">
+                  <button className="outline" onClick={()=>reload(section)}>重新加载</button>
+                  {!ready&&<button className="solid" onClick={onLogin}>{hasSavedVault?"口令解锁仓库":"登录私人仓库"}</button>}
+                </div>
+              )}
             </div>
           ):!loaded?(
             <div className="empty">正在读取…</div>

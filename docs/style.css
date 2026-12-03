@@ -456,23 +456,6 @@ main { padding-top: 28px; }
   background: repeating-linear-gradient(90deg, rgba(24, 169, 95, 0.55) 0 2px, transparent 2px 5px);
 }
 
-.heroPillStat {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 13px;
-  border-radius: 999px;
-  font-size: 12.5px;
-  font-weight: 560;
-  color: var(--ink-soft);
-  background: rgba(255, 255, 255, 0.36);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.70);
-}
-
-.heroPillStat svg { color: var(--accent); }
-
 /* ===== Adaptive Custom Image Stage inside Center Card ===== */
 .heroVisual {
   padding: 8px;
@@ -1198,8 +1181,7 @@ main { padding-top: 28px; }
   border-bottom: 1px solid rgba(255, 255, 255, 0.58);
 }
 
-/* Keep the listing in view even when the destination folder is empty. */
-.fileListing { min-height: calc(100dvh - 8rem); }
+.fileListing { min-height: 0; }
 
 /* ===== Footer ===== */
 footer {
@@ -1296,6 +1278,97 @@ dialog::backdrop {
 .folderError { color: var(--danger); font-weight: 580; }
 .end { justify-content: flex-end; }
 
+/* Encrypted passphrase unlock & remember UI */
+.authHeading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.authHeading svg { color: var(--accent); flex-shrink: 0; }
+.authBadge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 13px;
+  border-radius: 14px;
+  background: linear-gradient(145deg, rgba(218, 250, 232, 0.72), rgba(238, 250, 244, 0.56));
+  border: 1px solid rgba(72, 200, 134, 0.34);
+  color: var(--accent-deep);
+  font-size: 13px;
+  font-weight: 560;
+  margin: 0 0 16px;
+}
+.authBadge svg { flex-shrink: 0; }
+.rememberCard {
+  padding: 14px 15px 4px;
+  margin: 4px 0 12px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.84);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+.rememberToggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 12px;
+  cursor: pointer;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.rememberToggle input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  padding: 0;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.passGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.passGrid input { margin-bottom: 10px; }
+.authHint {
+  font-size: 12.5px;
+  color: var(--ink-muted);
+  margin: 4px 0 12px;
+}
+.authFooterRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 18px;
+}
+.authSubLinks {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+.textLink {
+  font-size: 13px;
+  font-weight: 580;
+  color: var(--ink-soft);
+  padding: 4px 6px;
+  border-radius: 8px;
+}
+.textLink:hover {
+  color: var(--accent-deep);
+  background: rgba(255, 255, 255, 0.62);
+}
+.dangerLink:hover {
+  color: var(--danger);
+  background: rgba(255, 230, 236, 0.72);
+}
+.compactEnd { margin-top: 0; }
+
 /* ===== Responsive Breakpoints ===== */
 @media (max-width: 1040px) {
   .navwrap, main, footer { width: calc(100% - 48px); }
@@ -1351,4 +1424,8 @@ dialog::backdrop {
   .rowActions .shareBtn { padding: 6px; }
 
   footer { flex-direction: column; gap: 8px; text-align: center; }
+  .passGrid { grid-template-columns: 1fr; gap: 0; }
+  .authFooterRow { flex-direction: column-reverse; align-items: stretch; }
+  .authSubLinks { justify-content: center; }
+  .compactEnd { justify-content: flex-end; }
 }
