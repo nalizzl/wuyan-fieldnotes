@@ -654,6 +654,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     .filter(x=>(!cloud||!category||typeOf(x.name).name===category)&&x.name.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase()))
     .sort((a,b)=>sort==="name"?a.name.localeCompare(b.name,"zh"):sort==="size"?b.size-a.size:b.date.localeCompare(a.date));
 
+  const unitLabel=cloud?"个文件":"篇笔记";
   const publicRoot=!ready&&!folderId&&!globalSearch;
   let listingCount=String(shown.length);
   if(!ready&&visibleFolders.length){
@@ -805,7 +806,6 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   const activeSortLabel=sortOptions.find(o=>o.value===sort)?.label||"最近更新";
   const rootHash=cloud?"#files":"#blog";
   const folderHashPrefix=cloud?"#folder/":"#blog-folder/";
-  const unitLabel=cloud?"个文件":"篇笔记";
   const activeNoteEntry=note?.id?notes.find(n=>n.id===note.id):undefined;
   const anyBusy=busy||batchBusy||Boolean(togglingId);
   const filesBytes=files.reduce((s,f)=>s+f.size,0);
