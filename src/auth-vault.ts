@@ -1,5 +1,6 @@
 const VAULT_KEY = 'wuyan-vault-enc-v1';
 const SESSION_KEY = 'wuyan-vault-session-v1';
+const CLOUD_SESS_KEY = 'wuyan-cloud-sess-v1';
 const PBKDF2_ITERATIONS = 210000;
 
 type EncryptedRecord = {
@@ -80,6 +81,47 @@ export function clearSavedVault(): void {
   clearSessionToken();
   try {
     localStorage.removeItem(VAULT_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function saveCloudSession(token: string, persistLocal: boolean): void {
+  try {
+    sessionStorage.setItem(CLOUD_SESS_KEY, token);
+  } catch {
+    // Ignore
+  }
+  try {
+    if (persistLocal) localStorage.setItem(CLOUD_SESS_KEY, token);
+    else localStorage.removeItem(CLOUD_SESS_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadCloudSession(): string {
+  try {
+    const s = sessionStorage.getItem(CLOUD_SESS_KEY);
+    if (s) return s;
+  } catch {
+    // Ignore
+  }
+  try {
+    return localStorage.getItem(CLOUD_SESS_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function clearCloudSession(): void {
+  try {
+    sessionStorage.removeItem(CLOUD_SESS_KEY);
+  } catch {
+    // Ignore
+  }
+  try {
+    localStorage.removeItem(CLOUD_SESS_KEY);
   } catch {
     // Ignore
   }

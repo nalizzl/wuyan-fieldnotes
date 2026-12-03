@@ -1755,6 +1755,451 @@ dialog::backdrop {
 }
 .compactEnd { margin-top: 0; }
 
+/* Cloud Password + PAT Login Mode Switcher */
+.authModeTabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 5px;
+  margin: 0 0 16px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.44);
+  border: 1px solid rgba(255, 255, 255, 0.76);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+}
+.authModeTabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  transition: background 0.2s var(--ease), color 0.2s var(--ease), box-shadow 0.2s var(--ease);
+}
+.authModeTabs button:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.50);
+}
+.authModeTabs button.active {
+  color: var(--accent-deep);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.94), rgba(226, 252, 236, 0.86));
+  box-shadow: 0 6px 16px -8px rgba(18, 108, 64, 0.28), inset 0 1px 0 #ffffff;
+}
+.authSetupCallout {
+  padding: 13px 15px;
+  margin: 0 0 16px;
+  border-radius: 16px;
+  background: linear-gradient(145deg, rgba(255, 248, 232, 0.82), rgba(255, 255, 255, 0.68));
+  border: 1px solid rgba(235, 178, 86, 0.44);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+.authSetupCallout strong {
+  display: block;
+  font-size: 13.5px;
+  color: #844e0c;
+  margin-bottom: 5px;
+}
+.authSetupCallout p {
+  margin: 0 0 10px;
+  font-size: 12.8px;
+  line-height: 1.65;
+  color: #6b4b22;
+}
+.authSetupCallout code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(214, 152, 58, 0.35);
+  color: #7c4408;
+}
+.authSetupCallout p:last-child { margin-bottom: 0; }
+.miniSetupBtn {
+  min-height: 34px;
+  padding: 0 13px;
+  font-size: 12.8px;
+  gap: 6px;
+}
+.compactToggle {
+  margin: -4px 0 12px;
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--ink-soft);
+}
+
+/* Owner File Drop Manager Dialog */
+.dropTriggerBtn {
+  border-color: rgba(52, 211, 114, 0.42);
+  color: var(--accent-deep);
+}
+dialog.dropManagerDialog {
+  width: min(650px, 94vw);
+  max-height: 90vh;
+}
+.dropManagerBody {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-height: calc(90vh - 108px);
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.dropManagerIntro {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--ink-soft);
+}
+.dropManagerIntro strong { color: var(--accent-deep); }
+.dropModalForm {
+  padding: 16px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.50);
+  border: 1px solid rgba(255, 255, 255, 0.84);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+.dropModalForm input,
+.dropModalForm select {
+  margin: 5px 0 12px;
+  padding: 9px 11px;
+  font-size: 13.5px;
+}
+.dropFormGrid {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 10px;
+}
+.dropFormGrid.threeCol {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.dropListSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dropListHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dropListHead h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.dropListHead span {
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+.dropListEmpty {
+  padding: 18px 16px;
+  border-radius: 16px;
+  text-align: center;
+  font-size: 13.2px;
+  color: var(--ink-muted);
+  background: rgba(255, 255, 255, 0.42);
+  border: 1px dashed rgba(92, 146, 118, 0.34);
+}
+.dropList {
+  display: grid;
+  gap: 10px;
+}
+.dropItemCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px 15px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.64);
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  box-shadow: 0 8px 20px -14px rgba(18, 92, 54, 0.22);
+}
+.dropItemTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.dropItemTop strong {
+  font-size: 14.5px;
+  color: var(--ink);
+}
+.dropFolderTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-deep);
+  background: rgba(218, 252, 228, 0.76);
+  border: 1px solid rgba(72, 200, 134, 0.32);
+}
+.dropItemNote {
+  margin: 0;
+  font-size: 12.8px;
+  color: var(--ink-soft);
+}
+.dropItemMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  font-size: 12.3px;
+  color: var(--ink-muted);
+}
+.dropItemMeta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.dropItemActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+.dropRevokeBtn {
+  margin-left: auto;
+  color: var(--danger);
+  border-color: rgba(226, 76, 108, 0.30);
+}
+.dropRevokeBtn:hover {
+  background: rgba(255, 226, 234, 0.86);
+  border-color: rgba(226, 76, 108, 0.56);
+  color: var(--danger);
+}
+
+/* Standalone Upload-Only File Drop Page (#drop/<token>) */
+.dropShell {
+  position: relative;
+  z-index: 1;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 18px;
+}
+.dropCard {
+  width: min(600px, 100%);
+  padding: 28px 30px 22px;
+  border-radius: 30px;
+  background: var(--glass-bg-panel);
+  backdrop-filter: blur(28px) saturate(195%);
+  -webkit-backdrop-filter: blur(28px) saturate(195%);
+  border: 1px solid rgba(255, 255, 255, 0.86);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.dropBrandRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.62);
+}
+.dropBrandRow strong {
+  display: block;
+  font-size: 16px;
+  font-weight: 760;
+  color: var(--ink);
+  letter-spacing: -0.02em;
+}
+.dropBrandRow small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.8px;
+  color: var(--ink-muted);
+  letter-spacing: 0.03em;
+}
+.dropHead h1 {
+  margin: 0;
+  font-size: 25px;
+  font-weight: 780;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+}
+.dropNote {
+  margin: 8px 0 0;
+  font-size: 14.5px;
+  line-height: 1.7;
+  color: var(--ink-soft);
+}
+.dropMetaPills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.dropMetaChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12.3px;
+  font-weight: 580;
+  color: var(--accent-deep);
+  background: rgba(255, 255, 255, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.84);
+  box-shadow: 0 4px 12px -8px rgba(18, 92, 54, 0.22);
+}
+.dropSenderField {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+.dropSenderField input {
+  width: 100%;
+  padding: 11px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(92, 146, 118, 0.34);
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ink);
+  font-size: 14px;
+  transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+}
+.dropSenderField input:focus {
+  outline: none;
+  border-color: rgba(24, 169, 95, 0.68);
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 0 0 3px rgba(24, 169, 95, 0.16);
+}
+.dropZone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  padding: 34px 22px;
+  border-radius: 22px;
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.62), rgba(224, 252, 236, 0.42));
+  border: 1.8px dashed rgba(34, 174, 102, 0.48);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  transition: transform 0.2s var(--ease), border-color 0.2s var(--ease), background 0.2s var(--ease);
+}
+.dropZone > svg { color: var(--accent); }
+.dropZone strong {
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.dropZone small {
+  font-size: 13px;
+  color: var(--ink-muted);
+  max-width: 420px;
+}
+.dropZoneActive {
+  transform: scale(1.01);
+  border-color: var(--accent);
+  background: linear-gradient(155deg, rgba(218, 252, 228, 0.84), rgba(232, 246, 255, 0.68));
+}
+.dropZoneBusy { opacity: 0.82; }
+.dropPickBtn {
+  margin-top: 6px;
+  min-height: 42px;
+  padding: 0 22px;
+}
+.dropRecords {
+  display: grid;
+  gap: 8px;
+}
+.dropRecords h3 {
+  margin: 0 0 2px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+.dropRecordRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 13px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.88);
+}
+.dropRecordInfo {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.dropRecordInfo strong {
+  font-size: 13.5px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dropRecordInfo small {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.dropRecordState { flex-shrink: 0; display: inline-flex; }
+.dropRecordRow.status-uploading .dropRecordState { color: var(--accent); }
+.dropRecordRow.status-done {
+  border-color: rgba(52, 211, 114, 0.44);
+  background: rgba(232, 253, 240, 0.72);
+}
+.dropRecordRow.status-done .dropRecordState { color: var(--accent-deep); }
+.dropRecordRow.status-error {
+  border-color: rgba(226, 76, 108, 0.40);
+  background: rgba(255, 236, 240, 0.78);
+}
+.dropRecordRow.status-error .dropRecordState,
+.dropRecordRow.status-error .dropRecordInfo small { color: var(--danger); }
+
+.dropStatusBox {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  padding: 36px 20px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.84);
+  color: var(--ink-soft);
+}
+.dropStatusBox svg { color: var(--accent); }
+.dropStatusBox strong { font-size: 16px; color: var(--ink); }
+.dropStatusBox p { margin: 0; font-size: 13.8px; line-height: 1.65; max-width: 420px; }
+.dropErrorBox {
+  background: linear-gradient(155deg, rgba(255, 242, 244, 0.78), rgba(255, 255, 255, 0.66));
+  border-color: rgba(226, 76, 108, 0.34);
+}
+.dropErrorBox svg { color: var(--danger); }
+.dropCardFoot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.58);
+  font-size: 12.2px;
+  color: var(--ink-muted);
+}
+.dropCardFoot span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* ===== Responsive Breakpoints ===== */
 @media (max-width: 1040px) {
   .navwrap, main, footer { width: calc(100% - 48px); }
@@ -1817,7 +2262,13 @@ dialog::backdrop {
 
   footer { flex-direction: column; gap: 8px; text-align: center; }
   .passGrid { grid-template-columns: 1fr; gap: 0; }
+  .authModeTabs { grid-template-columns: 1fr; }
   .authFooterRow { flex-direction: column-reverse; align-items: stretch; }
   .authSubLinks { justify-content: center; }
   .compactEnd { justify-content: flex-end; }
+  .dropFormGrid, .dropFormGrid.threeCol { grid-template-columns: 1fr; gap: 0; }
+  .dropCard { padding: 20px 18px 18px; border-radius: 24px; }
+  .dropHead h1 { font-size: 21px; }
+  .dropZone { padding: 26px 16px; }
+  .dropRevokeBtn { margin-left: 0; }
 }

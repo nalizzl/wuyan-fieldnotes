@@ -1,11 +1,11 @@
 "use client";
-import {useState,useEffect,useRef,useCallback,useLayoutEffect,type MouseEvent,type DragEvent,type ChangeEvent} from "react";
+import {useState,useEffect,useRef,useCallback,useLayoutEffect,type MouseEvent,type DragEvent,type ChangeEvent,type FormEvent} from "react";
 import {
   Layers,HardDrive,BookOpen,LockKeyhole,Globe,Lock,FolderOpen,FileText,
   Image as ImageIcon,Clapperboard,Package,Upload,Search,Download,
   Trash2,X,Plus,AlignLeft,CloudUpload,RefreshCw,NotebookPen,
   ChevronDown,Folder as FolderIcon,FolderPlus,FolderInput,ChevronRight,
-  ImagePlus,RotateCcw,Maximize2,Minimize2,SlidersHorizontal,Share2,Check,Link2,Copy,Eye,ExternalLink
+  ImagePlus,RotateCcw,Maximize2,Minimize2,SlidersHorizontal,Share2,Check,Link2,Copy,Eye,ExternalLink,Inbox,Clock
 } from "lucide-react";
 
 import {FolderDialog,type FolderAction,type Folder} from "../components/folder-dialog";
@@ -13,7 +13,8 @@ import {
   request, readVaultData, readPublicCatalog, readPublicNote, STORAGE_QUOTA_BYTES,
   uploadFile, download, downloadNote, downloadBatch, fetchFileBlob, previewKindFor, saveBlobLocally,
   setVisibility, setVisibilityBatch, deleteItemsBatch, moveItemsBatch, getPublicUrl,
-  resolvePublicAssetUrls, saveCloudCover, updateCloudCoverMeta, clearCloudCover
+  resolvePublicAssetUrls, saveCloudCover, updateCloudCoverMeta, clearCloudCover,
+  listDrops, createDrop, revokeDrop, buildDropShareUrl
 } from "./storage";
 import {
   prepareHeroCover, normalizeCoverMeta, resolveCoverMode,
@@ -23,6 +24,19 @@ import {
 type Entry={folderId?:string,id:string,name:string,size:number,date:string,sha?:string,isPublic?:boolean,publicPath?:string};
 type Note={id?:string,name:string,text:string,folderId?:string,isPublic?:boolean,publicPath?:string};
 type ShareLinkItem={id:string,name:string,url:string};
+type DropRecord={
+  id:string;
+  token:string;
+  title:string;
+  note:string;
+  folderId:string;
+  folderName:string;
+  createdAt:string;
+  expiresAt:string;
+  maxFiles:number;
+  maxFileMb:number;
+  uploadedCount:number;
+};
 type PreviewKind="pdf"|"image"|"video"|"audio"|"text"|"unsupported";
 type FilePreviewState={
   item:Entry;
@@ -46,6 +60,13 @@ const types=[
 const typeOf=(s:string)=>{const ext=s.includes(".")?s.split(".").pop()||"":"";return types.find(t=>t.ext.test(ext))!};
 const sizeText=(n:number)=>{if(n<1024)return n+" B";const i=Math.min(4,Math.floor(Math.log(n)/Math.log(1024)));return (n/1024**i).toFixed(i===1?0:1)+" "+["B","KB","MB","GB","TB"][i]};
 const fmt=(s:string)=>new Date(s).toLocaleDateString("zh-CN",{year:"numeric",month:"2-digit",day:"2-digit"});
+function formatDropExpiry(iso:string){
+  const diffMs=Date.parse(iso)-Date.now();
+  if(diffMs<=0)return "已过期";
+  const hours=Math.ceil(diffMs/3600000);
+  if(hours<24)return `${hours} 小时后过期`;
+  return `${Math.ceil(hours/24)} 天后过期`;
+}
 function body(method:string,data:unknown){return {method,headers:{"Content-Type":"application/json"},body:JSON.stringify(data)}}
 
 const fitLabels:Record<CoverFit,string>={auto:"智能适配",cover:"铺满裁切",contain:"完整显示"};
@@ -142,12 +163,14 @@ function DefaultHeroArtwork({cloud}:{cloud:boolean}){
   );
 }
 
-export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}:{ready:boolean,hasSavedVault?:boolean,restoring?:boolean,onLogin:()=>void}){
+export default function Home({ready,authMode="",hasSavedVault=false,restoring=false,onLogin}:{ready:boolean,authMode?:"worker"|"pat"|"",hasSavedVault?:boolean,restoring?:boolean,onLogin:()=>void}){
   const [section,setSection]=useState<Section>("files"),[files,setFiles]=useState<Entry[]>([]),[notes,setNotes]=useState<Entry[]>([]);
   const [category,setCat]=useState(""),[q,setQ]=useState(""),[sort,setSort]=useState("date"),[visFilter,setVisFilter]=useState<VisFilter>("all");
   const [busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[loadError,setLoadError]=useState("");
   const [progress,setProgress]=useState(""),[notice,setNotice]=useState(""),[drag,setDrag]=useState(false);
   const [removeList,setRemoveList]=useState<Entry[]|null>(null),[note,setNote]=useState<Note|null>(null),[batchLinks,setBatchLinks]=useState<ShareLinkItem[]|null>(null),[preview,setPreview]=useState<FilePreviewState|null>(null);
+  const [dropManagerOpen,setDropManagerOpen]=useState(false),[drops,setDrops]=useState<DropRecord[]>([]),[dropsLoading,setDropsLoading]=useState(false),[dropCreating,setDropCreating]=useState(false),[dropRevokingId,setDropRevokingId]=useState("");
+  const [dropTitle,setDropTitle]=useState(""),[dropNote,setDropNote]=useState(""),[dropFolderId,setDropFolderId]=useState(""),[dropHours,setDropHours]=useState(72),[dropMaxFiles,setDropMaxFiles]=useState(0),[dropMaxMb,setDropMaxMb]=useState(25),[dropError,setDropError]=useState("");
   const previewSeq=useRef(0),previewUrlRef=useRef("");
   const [editing,setEditing]=useState(false),[saving,setSaving]=useState(false),[batchBusy,setBatchBusy]=useState(false),[togglingId,setTogglingId]=useState("");
   const picker=useRef<HTMLInputElement>(null),coverPicker=useRef<HTMLInputElement>(null),list=useRef<HTMLElement>(null),lock=useRef(false),seq=useRef(0),modal=useRef<HTMLDialogElement>(null);
@@ -302,6 +325,7 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
     setNote(null);
     setRemoveList(null);
     setBatchLinks(null);
+    setDropManagerOpen(false);
     if(kind==="unsupported"){
       setPreview({item,kind,loading:false});
       return;
@@ -342,6 +366,7 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
       setEditing(false);
       setBatchLinks(null);
       setRemoveList(null);
+      setDropManagerOpen(false);
       setNote(n);
     }catch(err){
       setNotice((err as Error).message);
@@ -401,7 +426,7 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
     }else{
       setSection("files");setFolderId("");setRouteNoteId("");
     }
-    setSelected([]);lastClickedId.current="";setFolderAction(null);setQ("");setCat("");setVisFilter("all");previewSeq.current++;revokePreviewUrl();setPreview(null);setNote(null);setRemoveList(null);setBatchLinks(null);
+    setSelected([]);lastClickedId.current="";setFolderAction(null);setQ("");setCat("");setVisFilter("all");previewSeq.current++;revokePreviewUrl();setPreview(null);setNote(null);setRemoveList(null);setBatchLinks(null);setDropManagerOpen(false);
   },[]);
 
   useEffect(()=>{
@@ -438,13 +463,89 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
 
   useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(""),6500);return()=>clearTimeout(t)},[notice]);
 
-  const modalOpen=Boolean(note||removeList||batchLinks||preview);
+  const modalOpen=Boolean(note||removeList||batchLinks||preview||dropManagerOpen);
   useEffect(()=>{
     if(modalOpen&&!modal.current?.open)modal.current?.showModal();
     else if(!modalOpen)modal.current?.close();
   },[modalOpen]);
 
-  const closeModal=()=>{previewSeq.current++;revokePreviewUrl();setPreview(null);setNote(null);setRemoveList(null);setBatchLinks(null)};
+  const closeModal=()=>{previewSeq.current++;revokePreviewUrl();setPreview(null);setNote(null);setRemoveList(null);setBatchLinks(null);setDropManagerOpen(false)};
+
+  async function refreshDrops(){
+    if(authMode!=="worker")return;
+    setDropsLoading(true);
+    setDropError("");
+    try{
+      const items=await listDrops();
+      setDrops(items);
+    }catch(err){
+      setDropError((err as Error).message||"读取收件链接列表失败");
+    }finally{
+      setDropsLoading(false);
+    }
+  }
+
+  function openDropManager(){
+    if(!ready){onLogin();return;}
+    previewSeq.current++;
+    revokePreviewUrl();
+    setPreview(null);
+    setNote(null);
+    setRemoveList(null);
+    setBatchLinks(null);
+    const currentFolder=section==="files"?folders.find(f=>f.id===folderId):undefined;
+    setDropFolderId(currentFolder?currentFolder.id:"");
+    setDropTitle(currentFolder?`${currentFolder.name} · 收件箱`:"文件收集箱");
+    setDropNote("");
+    setDropError("");
+    setDropManagerOpen(true);
+    if(authMode==="worker"){
+      refreshDrops();
+    }
+  }
+
+  async function handleCreateDrop(e:FormEvent){
+    e.preventDefault();
+    if(dropCreating||authMode!=="worker")return;
+    setDropCreating(true);
+    setDropError("");
+    try{
+      const targetFolder=folders.find(f=>f.id===dropFolderId);
+      const created=await createDrop({
+        title:dropTitle.trim()||"文件收集箱",
+        note:dropNote.trim(),
+        folderId:targetFolder?targetFolder.id:"",
+        folderName:targetFolder?targetFolder.name:"仓库根目录",
+        expiresInHours:dropHours,
+        maxFiles:dropMaxFiles,
+        maxFileMb:dropMaxMb,
+      });
+      setDrops(curr=>[created,...curr.filter(d=>d.id!==created.id)]);
+      setDropNote("");
+      const shareUrl=buildDropShareUrl(created.token);
+      await copyOrPromptLink(shareUrl,"仅上传收件链接");
+    }catch(err){
+      setDropError((err as Error).message||"生成收件链接失败");
+    }finally{
+      setDropCreating(false);
+    }
+  }
+
+  async function handleRevokeDrop(d:DropRecord){
+    if(dropRevokingId)return;
+    if(!confirm(`确认撤销「${d.title}」的收件链接？撤销后该链接将立即失效，无法继续上传（已收到的文件会保留在你的仓库里）。`))return;
+    setDropRevokingId(d.id);
+    setDropError("");
+    try{
+      await revokeDrop(d.id);
+      setDrops(curr=>curr.filter(item=>item.id!==d.id));
+      setNotice(`已撤销「${d.title}」的收件链接`);
+    }catch(err){
+      setDropError((err as Error).message||"撤销失败");
+    }finally{
+      setDropRevokingId("");
+    }
+  }
 
   async function upload(all:File[]){
     if(!ready){onLogin();return;}
@@ -754,10 +855,10 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
         </nav>
         <span className={"private"+(ready?" online":"")}>
           {ready?<LockKeyhole size={14}/>:hasSavedVault?<LockKeyhole size={14}/>:<Globe size={14}/>}
-          {ready?"已连接私人库":hasSavedVault?"口令已锁定":"公开浏览"}
+          {ready?(authMode==="worker"?"云端已连接":"已连接私人库"):hasSavedVault?"口令已锁定":"公开浏览"}
         </span>
         <button className="outline navAuth" disabled={restoring} onClick={onLogin}>
-          {restoring?"恢复中…":ready?(hasSavedVault?"锁定":"退出"):(hasSavedVault?"解锁":"登录")}
+          {restoring?"恢复中…":ready?(authMode==="worker"?"退出":hasSavedVault?"锁定":"退出"):(hasSavedVault?"解锁":"登录")}
         </button>
       </div>
     </header>
@@ -975,6 +1076,7 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
             {ready&&!folderId&&<button className="outline" onClick={()=>setFolderAction({kind:"create"})}><FolderPlus size={16}/>新建文件夹</button>}
             {ready&&folderId&&cloud&&<button className="outline" disabled={busy||!activeFolder} onClick={()=>picker.current?.click()}><Upload size={16}/>上传到此文件夹</button>}
             {ready&&folderId&&!cloud&&<button className="outline" disabled={!activeFolder} onClick={addNote}><Plus size={16}/>写笔记到此文件夹</button>}
+            {ready&&cloud&&<button type="button" className="outline dropTriggerBtn" onClick={openDropManager}><Inbox size={16}/>收件链接</button>}
             {loaded&&shown.length>0&&(
               <label className="checkAll">
                 <input
@@ -1229,12 +1331,13 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
         onMove={moveItems}
       />
     )}
-    <dialog ref={modal} className={preview?"previewDialog":""} onCancel={e=>{if(saving){e.preventDefault();return}closeModal()}}>
+    <dialog ref={modal} className={preview?"previewDialog":dropManagerOpen?"dropManagerDialog":""} onCancel={e=>{if(saving||dropCreating){e.preventDefault();return}closeModal()}}>
       <div className={"dialogInner"+(preview?" previewDialogInner":"")}>
         <div className="dialogTop">
           <div className="dialogTitleWrap">
             <h2>
               {preview?preview.item.name
+                :dropManagerOpen?"仅上传收件链接"
                 :removeList?(removeList.length>1?`确认批量删除（${removeList.length} 项）`:"确认删除")
                 :batchLinks?`已汇总 ${batchLinks.length} 条公开链接`
                 :editing?(note?.id?"编辑笔记":"写笔记")
@@ -1262,10 +1365,169 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
               </div>
             )}
           </div>
-          <button aria-label="关闭" disabled={saving} onClick={closeModal}><X/></button>
+          <button aria-label="关闭" disabled={saving||dropCreating} onClick={closeModal}><X/></button>
         </div>
 
-        {preview?(
+        {dropManagerOpen?(
+          authMode!=="worker"?(
+            <div className="dropNeedCloud">
+              <div className="authSetupCallout">
+                <strong>生成“仅上传收件链接”需要通过云端单密码登录</strong>
+                <p>他人打开收件链接时，文件由你的 Cloudflare 云端服务安全代写入私人仓库，不会暴露你的 GitHub 令牌。请先切换为「云端单密码（跨设备）」方式登录。</p>
+              </div>
+              <div className="end">
+                <button type="button" className="outline" onClick={closeModal}>稍后再说</button>
+                <button
+                  type="button"
+                  className="solid"
+                  onClick={()=>{
+                    closeModal();
+                    onLogin();
+                    setTimeout(()=>window.dispatchEvent(new CustomEvent("vault-login")),80);
+                  }}
+                >
+                  退出并切换云端单密码登录
+                </button>
+              </div>
+            </div>
+          ):(
+            <div className="dropManagerBody">
+              <p className="dropManagerIntro">生成的链接打开后<strong>只有上传文件功能</strong>，对方看不到你的仓库列表与博客，收到的文件会自动私密归档到指定文件夹。</p>
+              <form className="dropModalForm" onSubmit={handleCreateDrop}>
+                <div className="dropFormGrid">
+                  <label>
+                    收件标题
+                    <input
+                      type="text"
+                      required
+                      maxLength={80}
+                      disabled={dropCreating}
+                      value={dropTitle}
+                      onChange={e=>setDropTitle(e.target.value)}
+                      placeholder="例如：实验三报告提交"
+                    />
+                  </label>
+                  <label>
+                    归档文件夹
+                    <select
+                      disabled={dropCreating}
+                      value={dropFolderId}
+                      onChange={e=>setDropFolderId(e.target.value)}
+                    >
+                      <option value="">仓库根目录</option>
+                      {folders.map(f=>(
+                        <option key={f.id} value={f.id}>{f.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <label>
+                  给上传者的说明（选填）
+                  <input
+                    type="text"
+                    maxLength={200}
+                    disabled={dropCreating}
+                    value={dropNote}
+                    onChange={e=>setDropNote(e.target.value)}
+                    placeholder="例如：请上传 PDF 格式，文件名写学号+姓名"
+                  />
+                </label>
+                <div className="dropFormGrid threeCol">
+                  <label>
+                    链接有效期
+                    <select disabled={dropCreating} value={dropHours} onChange={e=>setDropHours(Number(e.target.value))}>
+                      <option value={24}>24 小时</option>
+                      <option value={72}>3 天</option>
+                      <option value={168}>7 天</option>
+                      <option value={720}>30 天</option>
+                    </select>
+                  </label>
+                  <label>
+                    最多接收份数
+                    <select disabled={dropCreating} value={dropMaxFiles} onChange={e=>setDropMaxFiles(Number(e.target.value))}>
+                      <option value={0}>不限份数</option>
+                      <option value={1}>仅限 1 份</option>
+                      <option value={5}>最多 5 份</option>
+                      <option value={20}>最多 20 份</option>
+                      <option value={50}>最多 50 份</option>
+                    </select>
+                  </label>
+                  <label>
+                    单文件上限
+                    <select disabled={dropCreating} value={dropMaxMb} onChange={e=>setDropMaxMb(Number(e.target.value))}>
+                      <option value={10}>10 MB</option>
+                      <option value={25}>25 MB</option>
+                    </select>
+                  </label>
+                </div>
+                {dropError&&<p role="status">{dropError}</p>}
+                <div className="end">
+                  <button type="button" className="outline" disabled={dropsLoading} onClick={refreshDrops}>
+                    <RefreshCw size={14} className={dropsLoading?"spinIcon":""}/>刷新列表
+                  </button>
+                  <button type="submit" className="solid" disabled={dropCreating}>
+                    <Inbox size={15}/>{dropCreating?"生成中…":"生成并复制收件链接"}
+                  </button>
+                </div>
+              </form>
+
+              <div className="dropListSection">
+                <div className="dropListHead">
+                  <h3>生效中的收件链接</h3>
+                  <span>{dropsLoading?"加载中…":`${drops.length} 条`}</span>
+                </div>
+                {dropsLoading&&!drops.length?(
+                  <div className="dropListEmpty">正在读取有效收件链接…</div>
+                ):!drops.length?(
+                  <div className="dropListEmpty">还没有生效中的收件链接，点击上方「生成并复制收件链接」即可创建。</div>
+                ):(
+                  <div className="dropList">
+                    {drops.map(d=>{
+                      const shareUrl=buildDropShareUrl(d.token);
+                      const isRevoking=dropRevokingId===d.id;
+                      return (
+                        <div className="dropItemCard" key={d.id}>
+                          <div className="dropItemTop">
+                            <strong>{d.title}</strong>
+                            <span className="dropFolderTag"><FolderIcon size={12}/>{d.folderName||"仓库根目录"}</span>
+                          </div>
+                          {d.note&&<p className="dropItemNote">{d.note}</p>}
+                          <div className="dropItemMeta">
+                            <span><Clock size={12}/>{formatDropExpiry(d.expiresAt)}</span>
+                            <span>·</span>
+                            <span>{d.maxFiles>0?`已收 ${d.uploadedCount} / ${d.maxFiles} 份`:`已收 ${d.uploadedCount} 份`}</span>
+                            <span>·</span>
+                            <span>≤ {d.maxFileMb} MB</span>
+                          </div>
+                          <div className="dropItemActions">
+                            <button
+                              type="button"
+                              className="outline miniCopyBtn"
+                              onClick={()=>copyOrPromptLink(shareUrl,`「${d.title}」的收件链接`)}
+                            >
+                              <Copy size={13}/>复制链接
+                            </button>
+                            <a className="outline miniCopyBtn" href={shareUrl} target="_blank" rel="noreferrer">
+                              <ExternalLink size={13}/>打开页面
+                            </a>
+                            <button
+                              type="button"
+                              className="outline miniCopyBtn dropRevokeBtn"
+                              disabled={Boolean(dropRevokingId)}
+                              onClick={()=>handleRevokeDrop(d)}
+                            >
+                              <Trash2 size={13}/>{isRevoking?"撤销中…":"撤销"}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )
+        ):preview?(
           <>
             <div className={"previewBody kind-"+preview.kind}>
               {preview.loading?(

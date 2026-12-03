@@ -3,9 +3,23 @@ const privateRepo = 'wuyan-vault-data';
 const siteRepo = 'wuyan-fieldnotes';
 const apiRoot = 'https://api.github.com/repos/' + owner + '/';
 const rawRoot = 'https://raw.githubusercontent.com/' + owner + '/' + siteRepo + '/main/';
+export const WORKER_URL = 'https://wuyan-vault-api.wuyan-space.workers.dev';
+export const CF_SECRETS_URL = 'https://dash.cloudflare.com/2f7335670227e682f30e2ce2a37911a3/workers/services/view/wuyan-vault-api/production/settings';
 const publicIndexPath = 'docs/public/index.json';
 const limit = 50 * 1024 * 1024;
 let credential = '';
+let authMode = ''; // 'worker' | 'pat' | ''
+
+export function getAuthMode() {
+    return authMode;
+}
+
+export function buildDropShareUrl(token) {
+    const base = typeof location !== 'undefined' && !isLocalHost()
+        ? location.origin + location.pathname
+        : (typeof location !== 'undefined' ? location.origin + location.pathname : 'https://' + owner + '.github.io/' + siteRepo + '/');
+    return base + '#drop/' + token;
+}
 
 function isLocalHost() {
     return typeof location !== 'undefined' && ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -46,11 +60,16 @@ async function api(repo, route, method = 'GET', payload, raw = false) {
     if (!credential) throw new Error('请先登录私人仓库。');
     const headers = {Authorization: 'Bearer ' + credential, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json'};
     if (payload) headers['Content-Type'] = 'application/json';
-    const response = await fetch(apiRoot + repo + (route ? '/' + route : ''), {
+    const base = authMode === 'worker' ? WORKER_URL + '/api/gh/' : apiRoot;
+    const response = await fetch(base + repo + (route ? '/' + route : ''), {
         method, headers, body: payload && JSON.stringify(payload), cache: 'no-store', referrerPolicy: 'no-referrer'
     });
     if (!response.ok) {
-        const error = new Error('GitHub 请求失败（' + response.status + '），请检查网络及仓库权限。');
+        const error = new Error(
+            response.status === 401 && authMode === 'worker'
+                ? '登录会话已失效，请重新输入密码。'
+                : 'GitHub 请求失败（' + response.status + '），请检查网络及仓库权限。'
+        );
         error.status = response.status;
         throw error;
     }
@@ -58,19 +77,127 @@ async function api(repo, route, method = 'GET', payload, raw = false) {
     return response.status === 204 ? null : response.json();
 }
 
+async function workerJson(path, opts = {}) {
+    const headers = {'Content-Type': 'application/json', ...(opts.headers || {})};
+    if (opts.auth) {
+        if (!credential || authMode !== 'worker') throw new Error('请使用云端密码登录后再操作。');
+        headers.Authorization = 'Bearer ' + credential;
+    }
+    const res = await fetch(WORKER_URL + path, {
+        method: opts.method || 'GET',
+        headers,
+        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+        cache: 'no-store',
+        referrerPolicy: 'no-referrer',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        const err = new Error(data?.error || ('云端服务请求失败（' + res.status + '）'));
+        err.status = res.status;
+        throw err;
+    }
+    return data;
+}
+
+export async function checkCloudAuthStatus() {
+    try {
+        return await workerJson('/health');
+    } catch {
+        return {ok: false, configured: false};
+    }
+}
+
+export async function loginWithPassword(password, remember = true) {
+    const data = await workerJson('/api/auth/login', {
+        method: 'POST',
+        body: {password, remember},
+    });
+    authMode = 'worker';
+    credential = data.token;
+    return data;
+}
+
+export async function restoreWorkerSession(token) {
+    const clean = (token || '').trim();
+    if (!clean) throw new Error('无有效会话。');
+    authMode = 'worker';
+    credential = clean;
+    try {
+        await workerJson('/api/auth/me', {auth: true});
+        return true;
+    } catch (err) {
+        authMode = '';
+        credential = '';
+        throw err;
+    }
+}
+
 export async function login(token) {
+    authMode = 'pat';
     credential = token.trim();
     try {
         const repo = await api(privateRepo, '');
         if (!repo.private || !repo.permissions?.push) throw new Error('需要私人仓库的写入权限。');
     } catch (error) {
+        authMode = '';
         credential = '';
         throw error;
     }
 }
 
 export function logout() {
+    const prevMode = authMode;
+    const prevCred = credential;
+    authMode = '';
     credential = '';
+    if (prevMode === 'worker' && prevCred) {
+        fetch(WORKER_URL + '/api/auth/logout', {
+            method: 'POST',
+            headers: {Authorization: 'Bearer ' + prevCred},
+            cache: 'no-store',
+            referrerPolicy: 'no-referrer',
+        }).catch(() => {});
+    }
+}
+
+export async function listDrops() {
+    const data = await workerJson('/api/drops', {auth: true});
+    return Array.isArray(data.drops) ? data.drops : [];
+}
+
+export async function createDrop(payload) {
+    const data = await workerJson('/api/drops', {method: 'POST', auth: true, body: payload});
+    return data.drop;
+}
+
+export async function revokeDrop(id) {
+    await workerJson('/api/drops/' + encodeURIComponent(id), {method: 'DELETE', auth: true});
+}
+
+export async function getPublicDropInfo(token) {
+    return await workerJson('/api/drop/' + encodeURIComponent(token));
+}
+
+export async function uploadViaDrop(token, file, senderName = '') {
+    const headers = {
+        'Content-Type': 'application/octet-stream',
+        'X-File-Name': encodeURIComponent(file.name),
+    };
+    if (senderName.trim()) {
+        headers['X-Sender-Name'] = encodeURIComponent(senderName.trim());
+    }
+    const res = await fetch(WORKER_URL + '/api/drop/' + encodeURIComponent(token) + '/upload', {
+        method: 'POST',
+        headers,
+        body: file,
+        cache: 'no-store',
+        referrerPolicy: 'no-referrer',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        throw new Error(data?.error || ('上传失败（' + res.status + '）'));
+    }
+    return data;
 }
 
 function toBase64(bytes) {

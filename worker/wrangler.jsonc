@@ -1,0 +1,34 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
+  "name": "wuyan-vault-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-03",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "kv_namespaces": [
+    {
+      "binding": "WUYAN_KV",
+      "id": "d212a63f7fca4cd28d33cacb4a943e9f"
+    }
+  ],
+  "vars": {
+    "GITHUB_OWNER": "nalizzl",
+    "PRIVATE_REPO": "wuyan-vault-data",
+    "SITE_REPO": "wuyan-fieldnotes",
+    "ALLOWED_ORIGINS": "https://nalizzl.github.io,http://127.0.0.1:4173,http://localhost:4173"
+  }
+  // Required Cloudflare Secrets (set via Cloudflare Dashboard -> Settings -> Variables and Secrets):
+  // - GITHUB_PAT      : GitHub Fine-grained PAT with Read/Write Contents on wuyan-vault-data & wuyan-fieldnotes
+  // - LOGIN_PASSWORD  : Your personal cross-device login password
+}
