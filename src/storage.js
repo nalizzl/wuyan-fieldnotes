@@ -9,7 +9,7 @@ async function api(repo, route, method = 'GET', payload, raw = false) {
     if (!credential) throw new Error('请先登录私人仓库。');
     const headers = {Authorization: 'Bearer ' + credential, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json'};
     if (payload) headers['Content-Type'] = 'application/json';
-    const response = await fetch(apiRoot + repo + '/' + route, {
+    const response = await fetch(apiRoot + repo + (route ? '/' + route : ''), {
         method, headers, body: payload && JSON.stringify(payload), cache: 'no-store', referrerPolicy: 'no-referrer'
     });
     if (!response.ok) {
