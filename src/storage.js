@@ -87,7 +87,17 @@ function normalizeCatalog(catalog) {
     if (!Array.isArray(out.notes)) out.notes = [];
     if (!Array.isArray(out.folders)) out.folders = [];
     if (!Array.isArray(out.noteFolders)) out.noteFolders = [];
+    if (!out.covers || typeof out.covers !== 'object') out.covers = {};
     return out;
+}
+
+export function resolvePublicAssetUrls(repoPath, version) {
+    const q = version ? '?v=' + encodeURIComponent(version) : '';
+    const localUrl = relativeFromDocs(repoPath) + q;
+    const remoteUrl = rawRoot + repoPath + q;
+    return isLocalHost()
+        ? {src: localUrl, fallbackSrc: remoteUrl}
+        : {src: remoteUrl, fallbackSrc: localUrl};
 }
 
 async function snapshotRepo(repo, catalogPath) {
@@ -172,16 +182,74 @@ async function fetchPublicJson(repoPath) {
 export async function readPublicCatalog() {
     try {
         const data = await fetchPublicJson(publicIndexPath);
+        const covers = data?.covers && typeof data.covers === 'object' ? data.covers : {};
         return {
             files: Array.isArray(data?.files) ? data.files.map(f => ({...f, folderId: f.folderId || '', isPublic: true})) : [],
             notes: Array.isArray(data?.notes) ? data.notes.map(n => ({...n, folderId: n.folderId || '', isPublic: true})) : [],
             folders: Array.isArray(data?.folders) ? data.folders : [],
             noteFolders: Array.isArray(data?.noteFolders) ? data.noteFolders : [],
+            covers: {
+                files: covers.files || null,
+                notes: covers.notes || null,
+            },
         };
     } catch (error) {
-        if (error?.status === 404) return {files: [], notes: [], folders: [], noteFolders: []};
+        if (error?.status === 404) return {files: [], notes: [], folders: [], noteFolders: [], covers: {files: null, notes: null}};
         throw error;
     }
+}
+
+export async function saveCloudCover(slot, coverData) {
+    const ext = (coverData.ext || 'webp').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'webp';
+    const nextPath = 'docs/public/covers/' + slot + '.' + ext;
+    const siteBlob = await api(siteRepo, 'git/blobs', 'POST', {
+        encoding: 'base64',
+        content: toBase64(coverData.bytes),
+    });
+    const updatedAt = new Date().toISOString();
+    const meta = {
+        path: nextPath,
+        name: coverData.name || '自定义封面',
+        width: coverData.width || 1600,
+        height: coverData.height || 1000,
+        fit: coverData.fit || 'auto',
+        pos: coverData.pos || 'center',
+        updatedAt,
+    };
+    await changeRepo(siteRepo, publicIndexPath, 'Update ' + slot + ' cover image', async (publicCatalog, changes, revision) => {
+        const prevPath = publicCatalog.covers?.[slot]?.path;
+        if (prevPath && prevPath !== nextPath && await pathExistsInRepo(siteRepo, prevPath, revision)) {
+            changes.push({path: prevPath, mode: '100644', type: 'blob', sha: null});
+        }
+        changes.push({path: nextPath, mode: '100644', type: 'blob', sha: siteBlob.sha});
+        publicCatalog.covers = {...(publicCatalog.covers || {}), [slot]: meta};
+    });
+    return meta;
+}
+
+export async function updateCloudCoverMeta(slot, patch) {
+    let saved = null;
+    await changeRepo(siteRepo, publicIndexPath, 'Adjust ' + slot + ' cover display', publicCatalog => {
+        const prev = publicCatalog.covers?.[slot];
+        if (!prev) throw new Error('云端封面不存在，请重新插入图片。');
+        saved = {...prev, ...patch, updatedAt: new Date().toISOString()};
+        publicCatalog.covers = {...(publicCatalog.covers || {}), [slot]: saved};
+    });
+    return saved;
+}
+
+export async function clearCloudCover(slot) {
+    await changeRepo(siteRepo, publicIndexPath, 'Reset ' + slot + ' cover image', async (publicCatalog, changes, revision) => {
+        const prevPath = publicCatalog.covers?.[slot]?.path;
+        if (prevPath && await pathExistsInRepo(siteRepo, prevPath, revision)) {
+            changes.push({path: prevPath, mode: '100644', type: 'blob', sha: null});
+        }
+        if (publicCatalog.covers && slot in publicCatalog.covers) {
+            const nextCovers = {...publicCatalog.covers};
+            delete nextCovers[slot];
+            publicCatalog.covers = nextCovers;
+        }
+    });
 }
 
 export async function readPublicNote(id, publicPath) {
@@ -189,8 +257,22 @@ export async function readPublicNote(id, publicPath) {
     return await fetchPublicJson(path);
 }
 
+export const STORAGE_QUOTA_BYTES = 1024 * 1024 * 1024; // 1 GiB GitHub recommended repo & Pages limit
+
 export async function readList(kind) {
     return (await snapshot()).catalog[kind];
+}
+
+export async function readVaultData() {
+    const [{catalog}, repoInfo] = await Promise.all([snapshot(), api(privateRepo, '')]);
+    return {
+        files: catalog.files,
+        notes: catalog.notes,
+        folders: catalog.folders,
+        noteFolders: catalog.noteFolders,
+        repoDiskBytes: Math.max(0, Number(repoInfo?.size || 0) * 1024),
+        quotaBytes: STORAGE_QUOTA_BYTES,
+    };
 }
 
 function entry(catalog, kind, id) {
@@ -541,10 +623,72 @@ function triggerBlobDownload(blob, filename) {
     setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
-export async function download(item, authenticated = true) {
-    let blob;
+const MIME_BY_EXT = {
+    pdf: 'application/pdf',
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    svg: 'image/svg+xml',
+    bmp: 'image/bmp',
+    avif: 'image/avif',
+    ico: 'image/x-icon',
+    mp4: 'video/mp4',
+    webm: 'video/webm',
+    mov: 'video/quicktime',
+    ogv: 'video/ogg',
+    mp3: 'audio/mpeg',
+    wav: 'audio/wav',
+    m4a: 'audio/mp4',
+    aac: 'audio/aac',
+    flac: 'audio/flac',
+    ogg: 'audio/ogg',
+    txt: 'text/plain;charset=utf-8',
+    md: 'text/plain;charset=utf-8',
+    markdown: 'text/plain;charset=utf-8',
+    json: 'application/json;charset=utf-8',
+    csv: 'text/csv;charset=utf-8',
+    tsv: 'text/tab-separated-values;charset=utf-8',
+    xml: 'text/plain;charset=utf-8',
+    yml: 'text/plain;charset=utf-8',
+    yaml: 'text/plain;charset=utf-8',
+    log: 'text/plain;charset=utf-8',
+    html: 'text/plain;charset=utf-8',
+    css: 'text/plain;charset=utf-8',
+    js: 'text/plain;charset=utf-8',
+    mjs: 'text/plain;charset=utf-8',
+    ts: 'text/plain;charset=utf-8',
+    tsx: 'text/plain;charset=utf-8',
+    jsx: 'text/plain;charset=utf-8',
+    py: 'text/plain;charset=utf-8',
+    c: 'text/plain;charset=utf-8',
+    h: 'text/plain;charset=utf-8',
+    cpp: 'text/plain;charset=utf-8',
+    java: 'text/plain;charset=utf-8',
+    go: 'text/plain;charset=utf-8',
+    rs: 'text/plain;charset=utf-8',
+    sh: 'text/plain;charset=utf-8',
+    sql: 'text/plain;charset=utf-8',
+    ini: 'text/plain;charset=utf-8',
+    toml: 'text/plain;charset=utf-8',
+    tex: 'text/plain;charset=utf-8',
+};
+
+export function previewKindFor(name) {
+    const ext = (name && name.includes('.') ? name.split('.').pop() || '' : '').toLowerCase();
+    if (ext === 'pdf') return 'pdf';
+    if (/^(png|jpe?g|webp|gif|svg|bmp|avif|ico)$/.test(ext)) return 'image';
+    if (/^(mp4|webm|mov|ogv)$/.test(ext)) return 'video';
+    if (/^(mp3|wav|m4a|aac|flac|ogg)$/.test(ext)) return 'audio';
+    if (/^(txt|md|markdown|json|csv|tsv|xml|ya?ml|log|html?|css|m?js|tsx?|jsx|py|c|h|cpp|hpp|java|go|rs|sh|sql|ini|toml|tex|conf|env|gitignore)$/.test(ext)) return 'text';
+    return 'unsupported';
+}
+
+export async function fetchFileBlob(item, authenticated = true) {
+    let rawBlob;
     if (authenticated && credential && item.sha) {
-        blob = await api(privateRepo, 'git/blobs/' + item.sha, 'GET', undefined, true);
+        rawBlob = await api(privateRepo, 'git/blobs/' + item.sha, 'GET', undefined, true);
     } else {
         const repoPath = item.publicPath || ('docs/public/files/' + item.id + '/' + safeName(item.name));
         const localUrl = relativeFromDocs(repoPath);
@@ -555,16 +699,27 @@ export async function download(item, authenticated = true) {
             try {
                 const res = await fetch(url, {cache: 'no-store', referrerPolicy: 'no-referrer'});
                 if (res.ok) {
-                    blob = await res.blob();
+                    rawBlob = await res.blob();
                     break;
                 }
-                lastErr = new Error('下载公开文件失败（' + res.status + '）。');
+                lastErr = new Error('读取公开文件失败（' + res.status + '）。');
             } catch (err) {
                 lastErr = err;
             }
         }
-        if (!blob) throw lastErr || new Error('无法下载此公开文件。');
+        if (!rawBlob) throw lastErr || new Error('无法读取此公开文件。');
     }
+    const ext = (item.name && item.name.includes('.') ? item.name.split('.').pop() || '' : '').toLowerCase();
+    const mime = MIME_BY_EXT[ext] || rawBlob.type || 'application/octet-stream';
+    return rawBlob.type === mime ? rawBlob : new Blob([rawBlob], {type: mime});
+}
+
+export function saveBlobLocally(blob, filename) {
+    triggerBlobDownload(blob, filename);
+}
+
+export async function download(item, authenticated = true) {
+    const blob = await fetchFileBlob(item, authenticated);
     triggerBlobDownload(blob, item.name);
 }
 

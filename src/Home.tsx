@@ -5,23 +5,35 @@ import {
   Image as ImageIcon,Clapperboard,Package,Upload,Search,Download,
   Trash2,X,Plus,AlignLeft,CloudUpload,RefreshCw,NotebookPen,
   ChevronDown,Folder as FolderIcon,FolderPlus,FolderInput,ChevronRight,
-  ImagePlus,RotateCcw,Maximize2,Minimize2,SlidersHorizontal,Share2,Check,Link2,Copy
+  ImagePlus,RotateCcw,Maximize2,Minimize2,SlidersHorizontal,Share2,Check,Link2,Copy,Eye,ExternalLink
 } from "lucide-react";
 
 import {FolderDialog,type FolderAction,type Folder} from "../components/folder-dialog";
 import {
-  request, readList as entries, readPublicCatalog, readPublicNote,
-  uploadFile, download, downloadNote, downloadBatch,
-  setVisibility, setVisibilityBatch, deleteItemsBatch, moveItemsBatch, getPublicUrl
+  request, readVaultData, readPublicCatalog, readPublicNote, STORAGE_QUOTA_BYTES,
+  uploadFile, download, downloadNote, downloadBatch, fetchFileBlob, previewKindFor, saveBlobLocally,
+  setVisibility, setVisibilityBatch, deleteItemsBatch, moveItemsBatch, getPublicUrl,
+  resolvePublicAssetUrls, saveCloudCover, updateCloudCoverMeta, clearCloudCover
 } from "./storage";
 import {
-  loadHeroCover,saveHeroCover,clearHeroCover,prepareHeroCover,resolveCoverMode,
-  type HeroCover,type CoverFit,type CoverPos
+  prepareHeroCover, normalizeCoverMeta, resolveCoverMode,
+  type HeroCover, type CoverFit, type CoverPos
 } from "./cover";
 
 type Entry={folderId?:string,id:string,name:string,size:number,date:string,sha?:string,isPublic?:boolean,publicPath?:string};
 type Note={id?:string,name:string,text:string,folderId?:string,isPublic?:boolean,publicPath?:string};
 type ShareLinkItem={id:string,name:string,url:string};
+type PreviewKind="pdf"|"image"|"video"|"audio"|"text"|"unsupported";
+type FilePreviewState={
+  item:Entry;
+  kind:PreviewKind;
+  loading:boolean;
+  error?:string;
+  url?:string;
+  text?:string;
+  truncated?:boolean;
+  blob?:Blob;
+};
 type Section="files"|"notes";
 type VisFilter="all"|"private"|"public";
 
@@ -81,24 +93,50 @@ function DefaultHeroArtwork({cloud}:{cloud:boolean}){
         <rect width="640" height="400" fill="url(#wuyan-leaf-b)"/>
         <rect width="640" height="400" fill="url(#wuyan-leaf-c)"/>
         <rect width="640" height="400" fill="url(#wuyan-leaf-d)"/>
-        <path d="M-40 166 C110 74, 260 228, 434 118 C535 54, 608 78, 680 42 L680 264 C560 318, 420 210, 266 286 C140 348, 36 300, -40 260 Z" fill="url(#wuyan-ribbon-1)"/>
-        <path d="M-30 330 C130 236, 290 364, 470 256 C552 206, 616 218, 670 194 L670 430 L-30 430 Z" fill="url(#wuyan-ribbon-2)"/>
-        <circle cx="508" cy="108" r="66" fill="#ffffff" fillOpacity="0.34"/>
-        <circle cx="508" cy="108" r="38" fill="#ffffff" fillOpacity="0.60"/>
+        {cloud?(
+          <>
+            <path d="M-40 166 C110 74, 260 228, 434 118 C535 54, 608 78, 680 42 L680 264 C560 318, 420 210, 266 286 C140 348, 36 300, -40 260 Z" fill="url(#wuyan-ribbon-1)"/>
+            <path d="M-30 330 C130 236, 290 364, 470 256 C552 206, 616 218, 670 194 L670 430 L-30 430 Z" fill="url(#wuyan-ribbon-2)"/>
+            <circle cx="508" cy="108" r="66" fill="#ffffff" fillOpacity="0.34"/>
+            <circle cx="508" cy="108" r="38" fill="#ffffff" fillOpacity="0.60"/>
+          </>
+        ):(
+          <>
+            <path d="M-40 90 C130 190, 290 80, 460 185 C555 244, 615 215, 680 185 L680 420 L-40 420 Z" fill="url(#wuyan-ribbon-1)"/>
+            <path d="M-30 280 C150 180, 320 310, 490 220 C565 180, 620 198, 670 176 L670 430 L-30 430 Z" fill="url(#wuyan-ribbon-2)"/>
+            <circle cx="148" cy="112" r="62" fill="#ffffff" fillOpacity="0.34"/>
+            <circle cx="148" cy="112" r="34" fill="#ffffff" fillOpacity="0.58"/>
+          </>
+        )}
       </svg>
       <div className="heroFloatStack">
-        <div className="heroMiniCard cardA">
-          <span className="miniDot sprout"/>
-          <div className="miniLines"><i/><i/></div>
-        </div>
-        <div className="heroMiniCard cardB">
-          <span className="miniDot sky"/>
-          <div className="miniLines"><i/><i/></div>
-        </div>
-        <div className="heroMiniCard cardC">
-          <span className="miniDot peach"/>
-          <div className="miniLines"><i/><i/></div>
-        </div>
+        {cloud?(
+          <>
+            <div className="heroMiniCard cardA">
+              <span className="miniDot sprout"/>
+              <div className="miniLines"><i/><i/></div>
+            </div>
+            <div className="heroMiniCard cardB">
+              <span className="miniDot sky"/>
+              <div className="miniLines"><i/><i/></div>
+            </div>
+            <div className="heroMiniCard cardC">
+              <span className="miniDot peach"/>
+              <div className="miniLines"><i/><i/></div>
+            </div>
+          </>
+        ):(
+          <>
+            <div className="heroMiniCard cardBlogA">
+              <span className="miniDot wisteria"/>
+              <div className="miniLines"><i/><i/></div>
+            </div>
+            <div className="heroMiniCard cardBlogB">
+              <span className="miniDot sprout"/>
+              <div className="miniLines"><i/><i/></div>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
@@ -109,11 +147,13 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
   const [category,setCat]=useState(""),[q,setQ]=useState(""),[sort,setSort]=useState("date"),[visFilter,setVisFilter]=useState<VisFilter>("all");
   const [busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[loadError,setLoadError]=useState("");
   const [progress,setProgress]=useState(""),[notice,setNotice]=useState(""),[drag,setDrag]=useState(false);
-  const [removeList,setRemoveList]=useState<Entry[]|null>(null),[note,setNote]=useState<Note|null>(null),[batchLinks,setBatchLinks]=useState<ShareLinkItem[]|null>(null);
+  const [removeList,setRemoveList]=useState<Entry[]|null>(null),[note,setNote]=useState<Note|null>(null),[batchLinks,setBatchLinks]=useState<ShareLinkItem[]|null>(null),[preview,setPreview]=useState<FilePreviewState|null>(null);
+  const previewSeq=useRef(0),previewUrlRef=useRef("");
   const [editing,setEditing]=useState(false),[saving,setSaving]=useState(false),[batchBusy,setBatchBusy]=useState(false),[togglingId,setTogglingId]=useState("");
   const picker=useRef<HTMLInputElement>(null),coverPicker=useRef<HTMLInputElement>(null),list=useRef<HTMLElement>(null),lock=useRef(false),seq=useRef(0),modal=useRef<HTMLDialogElement>(null);
   const [folders,setFolders]=useState<Folder[]>([]),[noteFolders,setNoteFolders]=useState<Folder[]>([]),[folderId,setFolderId]=useState(""),[selected,setSelected]=useState<string[]>([]),[folderAction,setFolderAction]=useState<FolderAction|null>(null);
-  const [cover,setCover]=useState<HeroCover|null>(null),[coverDrag,setCoverDrag]=useState(false),[coverBusy,setCoverBusy]=useState(false);
+  const [repoDiskBytes,setRepoDiskBytes]=useState(0);
+  const [covers,setCovers]=useState<Record<Section,HeroCover|null>>({files:null,notes:null}),[coverDrag,setCoverDrag]=useState(false),[coverBusy,setCoverBusy]=useState(false);
   const [sortOpen,setSortOpen]=useState(false);
   const sortRef=useRef<HTMLDivElement>(null);
   const lastClickedId=useRef<string>("");
@@ -128,56 +168,106 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
     return ()=>{document.removeEventListener("mousedown",onDown);document.removeEventListener("keydown",onKey)};
   },[sortOpen]);
 
-  useEffect(()=>{
-    let active=true;
-    loadHeroCover().then(saved=>{if(active&&saved)setCover(saved)}).catch(()=>{});
-    return ()=>{active=false};
+  const syncCoversFromPublic=useCallback((pubCovers:{files?:Partial<HeroCover>|null,notes?:Partial<HeroCover>|null}|undefined)=>{
+    if(!pubCovers)return;
+    setCovers({
+      files:normalizeCoverMeta(pubCovers.files,resolvePublicAssetUrls),
+      notes:normalizeCoverMeta(pubCovers.notes,resolvePublicAssetUrls),
+    });
   },[]);
 
+  const cover=covers[section];
+
   async function applyCoverFile(file:File|undefined){
+    if(!ready){onLogin();return;}
     if(!file||coverBusy)return;
+    const slot=section;
+    const prevCover=covers[slot];
     setCoverBusy(true);
     try{
-      const next=await prepareHeroCover(file);
-      await saveHeroCover(next);
-      setCover(next);
-      const mode=resolveCoverMode(next);
-      setNotice(mode==="contain"?"已更新封面，已自动切换为完整自适应展示":"已更新主卡片封面图片");
+      const prepared=await prepareHeroCover(file);
+      // Show optimistic preview right away while syncing to GitHub
+      setCovers(curr=>({...curr,[slot]:prepared}));
+      const meta=await saveCloudCover(slot,prepared);
+      const synced=normalizeCoverMeta(meta,resolvePublicAssetUrls);
+      // Keep data URL displayed in current session for instant rendering while storing synced cloud path
+      setCovers(curr=>({...curr,[slot]:synced?{...synced,src:prepared.src,fallbackSrc:synced.src}:prepared}));
+      const mode=resolveCoverMode(prepared);
+      const label=slot==="files"?"文件仓库":"个人博客";
+      setNotice(mode==="contain"?`已将${label}封面同步至云端（自动完整自适应展示）`:`已将${label}封面同步至云端，所有设备均可看到`);
     }catch(err){
-      setNotice((err as Error).message||"封面图片加载失败");
+      setCovers(curr=>({...curr,[slot]:prevCover}));
+      setNotice((err as Error).message||"封面同步云端失败");
     }finally{
       setCoverBusy(false);
     }
   }
 
   async function cycleCoverFit(){
-    if(!cover)return;
+    if(!ready){onLogin();return;}
+    const current=covers[section];
+    if(!current||coverBusy)return;
+    const slot=section;
     const order:CoverFit[]=["auto","cover","contain"];
-    const nextFit=order[(order.indexOf(cover.fit)+1)%order.length];
-    const next={...cover,fit:nextFit};
-    setCover(next);
-    try{await saveHeroCover(next)}catch{}
+    const nextFit=order[(order.indexOf(current.fit)+1)%order.length];
+    const next={...current,fit:nextFit};
+    setCovers(curr=>({...curr,[slot]:next}));
+    setCoverBusy(true);
+    try{
+      await updateCloudCoverMeta(slot,{fit:nextFit});
+      setNotice(`已同步显示模式：${fitLabels[nextFit]}`);
+    }catch(err){
+      setCovers(curr=>({...curr,[slot]:current}));
+      setNotice((err as Error).message);
+    }finally{
+      setCoverBusy(false);
+    }
   }
 
   async function cycleCoverPos(){
-    if(!cover)return;
+    if(!ready){onLogin();return;}
+    const current=covers[section];
+    if(!current||coverBusy)return;
+    const slot=section;
     const order:CoverPos[]=["center","top","bottom"];
-    const nextPos=order[(order.indexOf(cover.pos)+1)%order.length];
-    const next={...cover,pos:nextPos};
-    setCover(next);
-    try{await saveHeroCover(next)}catch{}
+    const nextPos=order[(order.indexOf(current.pos)+1)%order.length];
+    const next={...current,pos:nextPos};
+    setCovers(curr=>({...curr,[slot]:next}));
+    setCoverBusy(true);
+    try{
+      await updateCloudCoverMeta(slot,{pos:nextPos});
+      setNotice(`已同步裁切对齐：${posLabels[nextPos]}`);
+    }catch(err){
+      setCovers(curr=>({...curr,[slot]:current}));
+      setNotice((err as Error).message);
+    }finally{
+      setCoverBusy(false);
+    }
   }
 
   async function resetCover(){
-    setCover(null);
-    await clearHeroCover();
-    setNotice("已恢复默认玻璃视觉封面");
+    if(!ready){onLogin();return;}
+    if(coverBusy)return;
+    const slot=section;
+    const prevCover=covers[slot];
+    setCovers(curr=>({...curr,[slot]:null}));
+    setCoverBusy(true);
+    try{
+      await clearCloudCover(slot);
+      setNotice(`已清除云端${slot==="files"?"文件仓库":"个人博客"}封面，恢复默认玻璃视觉`);
+    }catch(err){
+      setCovers(curr=>({...curr,[slot]:prevCover}));
+      setNotice((err as Error).message);
+    }finally{
+      setCoverBusy(false);
+    }
   }
 
   function handleCoverDrop(e:DragEvent<HTMLDivElement>){
     e.preventDefault();
     e.stopPropagation();
     setCoverDrag(false);
+    if(!ready){onLogin();return;}
     const file=Array.from(e.dataTransfer.files).find(f=>f.type.startsWith("image/"));
     if(file)applyCoverFile(file);
     else setNotice("请拖入图片文件（PNG、JPG、WebP、GIF 或 SVG）");
@@ -194,6 +284,54 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
       // Fallback below
     }
     prompt("复制"+label,link);
+  }
+
+  const revokePreviewUrl=()=>{
+    if(previewUrlRef.current){
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current="";
+    }
+  };
+
+  useEffect(()=>()=>revokePreviewUrl(),[]);
+
+  async function openFilePreview(item:Entry){
+    const token=++previewSeq.current;
+    const kind=previewKindFor(item.name) as PreviewKind;
+    revokePreviewUrl();
+    setNote(null);
+    setRemoveList(null);
+    setBatchLinks(null);
+    if(kind==="unsupported"){
+      setPreview({item,kind,loading:false});
+      return;
+    }
+    setPreview({item,kind,loading:true});
+    try{
+      const blob=await fetchFileBlob(item,ready);
+      if(token!==previewSeq.current)return;
+      if(kind==="text"){
+        const maxChars=400000;
+        const rawText=await blob.text();
+        if(token!==previewSeq.current)return;
+        const truncated=rawText.length>maxChars;
+        setPreview({
+          item,
+          kind,
+          loading:false,
+          text:truncated?rawText.slice(0,maxChars):rawText,
+          truncated,
+          blob,
+        });
+      }else{
+        const url=URL.createObjectURL(blob);
+        previewUrlRef.current=url;
+        setPreview({item,kind,loading:false,url,blob});
+      }
+    }catch(err){
+      if(token!==previewSeq.current)return;
+      setPreview({item,kind,loading:false,error:(err as Error).message||"文件加载失败"});
+    }
   }
 
   const openNote=useCallback(async(id:string,publicPath?:string)=>{
@@ -221,23 +359,22 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
         setNotes(pub.notes);
         setFolders(pub.folders.sort((a:Folder,b:Folder)=>a.name.localeCompare(b.name,"zh")));
         setNoteFolders(pub.noteFolders.sort((a:Folder,b:Folder)=>a.name.localeCompare(b.name,"zh")));
+        syncCoversFromPublic(pub.covers);
+        setRepoDiskBytes(0);
         setLoaded(true);
         return;
       }
-      if(kind==="files"){
-        const [data,dirs]=await Promise.all([entries("files"),entries("folders")]);
-        if(token!==seq.current)return;
-        setFiles(data.map((f:Entry)=>({...f,folderId:f.folderId??"",isPublic:Boolean(f.isPublic)})));
-        setFolders(dirs.sort((a:Folder,b:Folder)=>a.name.localeCompare(b.name,"zh")));
-      }else{
-        const [data,dirs]=await Promise.all([entries("notes"),entries("noteFolders")]);
-        if(token!==seq.current)return;
-        setNotes(data.map((n:Entry)=>({...n,folderId:n.folderId??"",isPublic:Boolean(n.isPublic)})));
-        setNoteFolders((dirs||[]).sort((a:Folder,b:Folder)=>a.name.localeCompare(b.name,"zh")));
-      }
+      const [vault,pub]=await Promise.all([readVaultData(),readPublicCatalog().catch(()=>null)]);
+      if(token!==seq.current)return;
+      setFiles(vault.files.map((f:Entry)=>({...f,folderId:f.folderId??"",isPublic:Boolean(f.isPublic)})));
+      setNotes(vault.notes.map((n:Entry)=>({...n,folderId:n.folderId??"",isPublic:Boolean(n.isPublic)})));
+      setFolders(vault.folders.sort((a:Folder,b:Folder)=>a.name.localeCompare(b.name,"zh")));
+      setNoteFolders(vault.noteFolders.sort((a:Folder,b:Folder)=>a.name.localeCompare(b.name,"zh")));
+      if(pub?.covers)syncCoversFromPublic(pub.covers);
+      setRepoDiskBytes(vault.repoDiskBytes);
       setLoaded(true);
     }catch(err){if(token===seq.current)setLoadError((err as Error).message)}
-  },[ready,restoring]);
+  },[ready,restoring,syncCoversFromPublic]);
 
   useEffect(()=>{
     if(!routeNoteId||!loaded||section!=="notes")return;
@@ -264,7 +401,7 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
     }else{
       setSection("files");setFolderId("");setRouteNoteId("");
     }
-    setSelected([]);lastClickedId.current="";setFolderAction(null);setQ("");setCat("");setVisFilter("all");setNote(null);setRemoveList(null);setBatchLinks(null);
+    setSelected([]);lastClickedId.current="";setFolderAction(null);setQ("");setCat("");setVisFilter("all");previewSeq.current++;revokePreviewUrl();setPreview(null);setNote(null);setRemoveList(null);setBatchLinks(null);
   },[]);
 
   useEffect(()=>{
@@ -301,13 +438,13 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
 
   useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(""),6500);return()=>clearTimeout(t)},[notice]);
 
-  const modalOpen=Boolean(note||removeList||batchLinks);
+  const modalOpen=Boolean(note||removeList||batchLinks||preview);
   useEffect(()=>{
     if(modalOpen&&!modal.current?.open)modal.current?.showModal();
     else if(!modalOpen)modal.current?.close();
   },[modalOpen]);
 
-  const closeModal=()=>{setNote(null);setRemoveList(null);setBatchLinks(null)};
+  const closeModal=()=>{previewSeq.current++;revokePreviewUrl();setPreview(null);setNote(null);setRemoveList(null);setBatchLinks(null)};
 
   async function upload(all:File[]){
     if(!ready){onLogin();return;}
@@ -373,6 +510,7 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
       await setVisibility(section,item,makePublic);
       setNotice(makePublic?`已将「${item.name}」设为公开`:`已将「${item.name}」改回私密`);
       if(note?.id===item.id)setNote(curr=>curr?{...curr,isPublic:makePublic}:curr);
+      if(preview?.item.id===item.id)setPreview(curr=>curr?{...curr,item:{...curr.item,isPublic:makePublic}}:curr);
       await reload(section);
     }catch(err){
       setNotice((err as Error).message);
@@ -561,6 +699,24 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
   const unitLabel=cloud?"个文件":"篇笔记";
   const activeNoteEntry=note?.id?notes.find(n=>n.id===note.id):undefined;
   const anyBusy=busy||batchBusy||Boolean(togglingId);
+  const filesBytes=files.reduce((s,f)=>s+f.size,0);
+  const notesBytes=notes.reduce((s,n)=>s+n.size,0);
+  const catalogUsedBytes=filesBytes+notesBytes;
+  const totalUsedBytes=ready?Math.max(catalogUsedBytes,repoDiskBytes):catalogUsedBytes;
+  const remainingBytes=Math.max(0,STORAGE_QUOTA_BYTES-totalUsedBytes);
+  const usedPct=Math.min(100,Math.max(0,Number(((totalUsedBytes/STORAGE_QUOTA_BYTES)*100).toFixed(2))));
+  const quotaTip=ready
+    ? `按 GitHub 单仓库 1 GB 推荐容量估算：当前文件 ${sizeText(filesBytes)}、笔记 ${sizeText(notesBytes)}，Git 仓库实际占用 ${sizeText(repoDiskBytes)}，预计剩余 ${sizeText(remainingBytes)}（单文件上限 50 MB）`
+    : `按 GitHub Pages 1 GB 容量上限估算：当前已公开文件与笔记共 ${sizeText(catalogUsedBytes)}，剩余约 ${sizeText(remainingBytes)}`;
+  const storagePill=(
+    <span className="smallstat" title={quotaTip}>
+      <HardDrive size={15}/>
+      <span>{loaded?`${sizeText(totalUsedBytes)} ${ready?"已使用":"已公开"}`:"—"}</span>
+      <i className="statSep" aria-hidden="true">·</i>
+      <span className="statRemain">{loaded?`剩余 ${sizeText(remainingBytes)}`:"剩余 —"}</span>
+      <progress className={"quotaBar"+(usedPct>=85?" warn":"")} max={100} value={loaded?Math.max(usedPct,totalUsedBytes>0?2:0):0} aria-label="空间占用比例"/>
+    </span>
+  );
 
   return <>
     <div className="ambientBg" aria-hidden="true">
@@ -627,72 +783,90 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
 
         <div
           className={"heroVisual"+(coverDrag?" draggingCover":"")+(cover?" hasCover":"")}
-          onDragOver={e=>{e.preventDefault();e.stopPropagation();setCoverDrag(true)}}
+          onDragOver={e=>{if(!ready)return;e.preventDefault();e.stopPropagation();setCoverDrag(true)}}
           onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setCoverDrag(false)}}
           onDrop={handleCoverDrop}
         >
           <div className={"heroStage mode-"+effectiveCoverMode+" pos-"+(cover?.pos||"center")}>
             {cover?(
               <>
-                {effectiveCoverMode==="contain"&&<img className="heroImgBackdrop" src={cover.src} alt="" aria-hidden="true"/>}
-                <img className="heroImgMain" src={cover.src} alt={cover.name||"主卡片自定义图片"}/>
+                {effectiveCoverMode==="contain"&&(
+                  <img
+                    className="heroImgBackdrop"
+                    src={cover.src}
+                    alt=""
+                    aria-hidden="true"
+                    onError={e=>{if(cover.fallbackSrc&&e.currentTarget.src!==cover.fallbackSrc)e.currentTarget.src=cover.fallbackSrc}}
+                  />
+                )}
+                <img
+                  className="heroImgMain"
+                  src={cover.src}
+                  alt={cover.name||"主卡片自定义图片"}
+                  onError={e=>{if(cover.fallbackSrc&&e.currentTarget.src!==cover.fallbackSrc)e.currentTarget.src=cover.fallbackSrc}}
+                />
               </>
             ):(
               <DefaultHeroArtwork cloud={cloud}/>
             )}
 
-            {coverDrag&&(
+            {coverDrag&&ready&&(
               <div className="coverDropOverlay">
                 <ImagePlus size={26}/>
-                <span>松开即可替换封面图片</span>
+                <span>松开即可上传并云端同步封面</span>
               </div>
             )}
 
-            <div className="coverToolbar">
-              <button
-                type="button"
-                className="glassChip"
-                disabled={coverBusy}
-                onClick={()=>coverPicker.current?.click()}
-                title="从本地选择图片，支持拖入自适应展示"
-              >
-                <ImagePlus size={14}/>
-                <span>{coverBusy?"处理中…":cover?"更换图片":"插入图片"}</span>
-              </button>
-              {cover&&(
-                <>
-                  <button
-                    type="button"
-                    className="glassChip iconText"
-                    onClick={cycleCoverFit}
-                    title={"切换图片适配模式（当前："+fitLabels[cover.fit]+"）"}
-                  >
-                    {effectiveCoverMode==="cover"?<Maximize2 size={13}/>:<Minimize2 size={13}/>}
-                    <span>{fitLabels[cover.fit]}</span>
-                  </button>
-                  {effectiveCoverMode==="cover"&&(
+            {ready&&(
+              <div className="coverToolbar">
+                <button
+                  type="button"
+                  className="glassChip"
+                  disabled={coverBusy}
+                  onClick={()=>coverPicker.current?.click()}
+                  title="选择图片并同步到云端仓库，所有设备均可见"
+                >
+                  <ImagePlus size={14}/>
+                  <span>{coverBusy?"同步中…":cover?"更换图片":"插入图片"}</span>
+                </button>
+                {cover&&(
+                  <>
                     <button
                       type="button"
                       className="glassChip iconText"
-                      onClick={cycleCoverPos}
-                      title={"调整裁切对齐位置（当前："+posLabels[cover.pos]+"）"}
+                      disabled={coverBusy}
+                      onClick={cycleCoverFit}
+                      title={"切换图片适配模式（当前："+fitLabels[cover.fit]+"）"}
                     >
-                      <SlidersHorizontal size={13}/>
-                      <span>{posLabels[cover.pos]}</span>
+                      {effectiveCoverMode==="cover"?<Maximize2 size={13}/>:<Minimize2 size={13}/>}
+                      <span>{fitLabels[cover.fit]}</span>
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    className="glassChip iconOnly"
-                    onClick={resetCover}
-                    aria-label="恢复默认封面"
-                    title="恢复默认封面"
-                  >
-                    <RotateCcw size={13}/>
-                  </button>
-                </>
-              )}
-            </div>
+                    {effectiveCoverMode==="cover"&&(
+                      <button
+                        type="button"
+                        className="glassChip iconText"
+                        disabled={coverBusy}
+                        onClick={cycleCoverPos}
+                        title={"调整裁切对齐位置（当前："+posLabels[cover.pos]+"）"}
+                      >
+                        <SlidersHorizontal size={13}/>
+                        <span>{posLabels[cover.pos]}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="glassChip iconOnly"
+                      disabled={coverBusy}
+                      onClick={resetCover}
+                      aria-label="恢复默认封面"
+                      title="清除云端封面并恢复默认"
+                    >
+                      <RotateCcw size={13}/>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
           </div>
           <input
             type="file"
@@ -710,7 +884,7 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
         <section className="categories">
           <div className="sectionHead">
             <div><span className="eyebrow">CATEGORIES</span><h2>文件分类</h2></div>
-            <span className="smallstat"><HardDrive size={15}/>{loaded?sizeText(files.reduce((s,f)=>s+f.size,0)):"—"} {ready?"已使用":"公开文件"}</span>
+            {storagePill}
           </div>
           <div className="grid">
             {types.map(t=>(
@@ -742,6 +916,7 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
             </h2>
           </div>
           <div className="tools">
+            {!cloud&&storagePill}
             {ready&&(
               <div className="visTabs" role="group" aria-label="可见性筛选">
                 <button type="button" className={visFilter==="all"?"active":""} onClick={()=>{setSelected([]);setVisFilter("all")}}>全部 {loaded?items.length:""}</button>
@@ -948,7 +1123,7 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
                   <i className={"fileIcon "+(cloud?t.color:"sprout")}><Icon size={17}/></i>
                   <div className="fileTitle">
                     {cloud?(
-                      <button onClick={()=>download(x,ready).catch(e=>setNotice(e.message))}>{x.name}</button>
+                      <button title={"点击在线预览 "+x.name} onClick={()=>openFilePreview(x)}>{x.name}</button>
                     ):(
                       <button onClick={()=>openNote(x.id,x.publicPath)}>{x.name}</button>
                     )}
@@ -979,7 +1154,10 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
                 <span className="metaCell">{fmt(x.date)}</span>
                 <div className="rowActions">
                   {cloud?(
-                    <button aria-label={"下载 "+x.name} title="下载" onClick={()=>download(x,ready).catch(e=>setNotice(e.message))}><Download size={16}/></button>
+                    <>
+                      <button aria-label={"预览 "+x.name} title="在线预览" onClick={()=>openFilePreview(x)}><Eye size={16}/></button>
+                      <button aria-label={"下载 "+x.name} title="下载" onClick={()=>download(x,ready).catch(e=>setNotice(e.message))}><Download size={16}/></button>
+                    </>
                   ):(
                     <>
                       <button title="阅读" aria-label={"阅读 "+x.name} onClick={()=>openNote(x.id,x.publicPath)}><BookOpen size={16}/></button>
@@ -1051,19 +1229,110 @@ export default function Home({ready,hasSavedVault=false,restoring=false,onLogin}
         onMove={moveItems}
       />
     )}
-    <dialog ref={modal} onCancel={e=>{if(saving){e.preventDefault();return}closeModal()}}>
-      <div className="dialogInner">
+    <dialog ref={modal} className={preview?"previewDialog":""} onCancel={e=>{if(saving){e.preventDefault();return}closeModal()}}>
+      <div className={"dialogInner"+(preview?" previewDialogInner":"")}>
         <div className="dialogTop">
-          <h2>
-            {removeList?(removeList.length>1?`确认批量删除（${removeList.length} 项）`:"确认删除")
-              :batchLinks?`已汇总 ${batchLinks.length} 条公开链接`
-              :editing?(note?.id?"编辑笔记":"写笔记")
-              :"阅读笔记"}
-          </h2>
+          <div className="dialogTitleWrap">
+            <h2>
+              {preview?preview.item.name
+                :removeList?(removeList.length>1?`确认批量删除（${removeList.length} 项）`:"确认删除")
+                :batchLinks?`已汇总 ${batchLinks.length} 条公开链接`
+                :editing?(note?.id?"编辑笔记":"写笔记")
+                :"阅读笔记"}
+            </h2>
+            {preview&&(
+              <div className="previewMetaRow">
+                <span>{sizeText(preview.item.size)}</span>
+                <span>·</span>
+                <span>{fmt(preview.item.date)}</span>
+                {ready?(
+                  <button
+                    type="button"
+                    disabled={anyBusy}
+                    className={"visPill "+(preview.item.isPublic?"isPublic":"isPrivate")}
+                    onClick={()=>handleToggleVisibility(preview.item)}
+                    title={preview.item.isPublic?"点击改回私密":"点击设为公开"}
+                  >
+                    {preview.item.isPublic?<Globe size={12}/>:<Lock size={12}/>}
+                    <span>{togglingId===preview.item.id?"同步中…":preview.item.isPublic?"公开":"私密"}</span>
+                  </button>
+                ):(
+                  <span className="visPill isPublic staticPill"><Globe size={12}/><span>公开</span></span>
+                )}
+              </div>
+            )}
+          </div>
           <button aria-label="关闭" disabled={saving} onClick={closeModal}><X/></button>
         </div>
 
-        {removeList?(
+        {preview?(
+          <>
+            <div className={"previewBody kind-"+preview.kind}>
+              {preview.loading?(
+                <div className="previewFallback">
+                  <RefreshCw size={24} className="spinIcon"/>
+                  <strong>正在加载预览…</strong>
+                  <small>{preview.item.name}</small>
+                </div>
+              ):preview.error?(
+                <div className="previewFallback">
+                  <FileText size={28}/>
+                  <strong>预览加载失败</strong>
+                  <small>{preview.error}</small>
+                </div>
+              ):preview.kind==="pdf"&&preview.url?(
+                <iframe className="previewFrame" src={preview.url} title={"预览 "+preview.item.name}/>
+              ):preview.kind==="image"&&preview.url?(
+                <img className="previewImage" src={preview.url} alt={preview.item.name}/>
+              ):preview.kind==="video"&&preview.url?(
+                <video className="previewVideo" src={preview.url} controls playsInline/>
+              ):preview.kind==="audio"&&preview.url?(
+                <div className="previewAudioWrap">
+                  <Clapperboard size={34}/>
+                  <strong>{preview.item.name}</strong>
+                  <audio className="previewAudio" src={preview.url} controls/>
+                </div>
+              ):preview.kind==="text"?(
+                <div className="previewTextWrap">
+                  {preview.truncated&&<p className="previewTruncHint">文件较长，已展示前 400,000 字符；如需完整内容请点击下方下载。</p>}
+                  <pre className="previewText">{preview.text}</pre>
+                </div>
+              ):(
+                <div className="previewFallback">
+                  <Package size={32}/>
+                  <strong>暂不支持直接在线预览此格式</strong>
+                  <small>可点击下方「下载原文件」保存到本地打开查看。</small>
+                </div>
+              )}
+            </div>
+            <div className="end previewFooter">
+              {preview.url&&(
+                <a className="outline" href={preview.url} target="_blank" rel="noreferrer">
+                  <ExternalLink size={15}/>新窗口打开
+                </a>
+              )}
+              {preview.item.isPublic&&(
+                <button
+                  type="button"
+                  className="outline"
+                  onClick={()=>copyOrPromptLink(getPublicUrl("files",preview.item),"公开链接")}
+                >
+                  <Link2 size={15}/>复制公开链接
+                </button>
+              )}
+              <button
+                type="button"
+                className="solid"
+                onClick={()=>{
+                  if(preview.blob)saveBlobLocally(preview.blob,preview.item.name);
+                  else download(preview.item,ready).catch(e=>setNotice(e.message));
+                }}
+              >
+                <Download size={15}/>下载原文件
+              </button>
+            </div>
+          </>
+        ):removeList?(
           <>
             {removeList.length===1?(
               <p>删除「{removeList[0].name}」后将无法恢复{removeList[0].isPublic?"，同时会移除对应的公开副本":""}。</p>
