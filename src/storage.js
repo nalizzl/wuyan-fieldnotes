@@ -35,8 +35,12 @@ function safeDownloadFilename(name, fallbackExt) {
     return /\.(md|markdown|txt)$/i.test(clean) ? clean : clean + fallbackExt;
 }
 
+function encodeRepoPath(path) {
+    return path.split('/').map(encodeURIComponent).join('/');
+}
+
 function relativeFromDocs(repoPath) {
-    return './' + repoPath.replace(/^docs\//, '');
+    return './' + encodeRepoPath(repoPath.replace(/^docs\//, ''));
 }
 
 function folderKeyFor(kind) {
@@ -50,10 +54,8 @@ export function getPublicUrl(kind, item) {
             : 'https://' + owner + '.github.io/' + siteRepo + '/';
         return base + '#note/' + item.id;
     }
-    if (item.publicPath) {
-        return rawRoot + item.publicPath;
-    }
-    return rawRoot + 'docs/public/files/' + item.id + '/' + safeName(item.name);
+    const path = item.publicPath || ('docs/public/files/' + item.id + '/' + safeName(item.name));
+    return rawRoot + encodeRepoPath(path);
 }
 
 async function api(repo, route, method = 'GET', payload, raw = false) {
@@ -221,7 +223,7 @@ function normalizeCatalog(catalog) {
 export function resolvePublicAssetUrls(repoPath, version) {
     const q = version ? '?v=' + encodeURIComponent(version) : '';
     const localUrl = relativeFromDocs(repoPath) + q;
-    const remoteUrl = rawRoot + repoPath + q;
+    const remoteUrl = rawRoot + encodeRepoPath(repoPath) + q;
     return isLocalHost()
         ? {src: localUrl, fallbackSrc: remoteUrl}
         : {src: remoteUrl, fallbackSrc: localUrl};
@@ -269,7 +271,7 @@ function change(message, edit) {
 
 async function pathExistsInRepo(repo, path, ref) {
     try {
-        await api(repo, 'contents/' + path + (ref ? '?ref=' + ref : ''));
+        await api(repo, 'contents/' + encodeRepoPath(path) + (ref ? '?ref=' + ref : ''));
         return true;
     } catch (error) {
         if (error.status === 404) return false;
@@ -290,7 +292,7 @@ function prunePublicFoldersFor(publicCatalog, kind, allFolders) {
 
 async function fetchPublicJson(repoPath) {
     const localUrl = relativeFromDocs(repoPath) + '?t=' + Date.now();
-    const remoteUrl = rawRoot + repoPath + '?t=' + Date.now();
+    const remoteUrl = rawRoot + encodeRepoPath(repoPath) + '?t=' + Date.now();
     const candidates = isLocalHost() ? [localUrl] : [remoteUrl, localUrl];
     let lastErr;
     for (const url of candidates) {
@@ -819,7 +821,7 @@ export async function fetchFileBlob(item, authenticated = true) {
     } else {
         const repoPath = item.publicPath || ('docs/public/files/' + item.id + '/' + safeName(item.name));
         const localUrl = relativeFromDocs(repoPath);
-        const remoteUrl = rawRoot + repoPath;
+        const remoteUrl = rawRoot + encodeRepoPath(repoPath);
         const candidates = isLocalHost() ? [localUrl] : [remoteUrl, localUrl];
         let lastErr;
         for (const url of candidates) {

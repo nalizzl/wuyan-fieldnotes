@@ -654,6 +654,14 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     .filter(x=>(!cloud||!category||typeOf(x.name).name===category)&&x.name.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase()))
     .sort((a,b)=>sort==="name"?a.name.localeCompare(b.name,"zh"):sort==="size"?b.size-a.size:b.date.localeCompare(a.date));
 
+  const publicRoot=!ready&&!folderId&&!globalSearch;
+  let listingCount=String(shown.length);
+  if(!ready&&visibleFolders.length){
+    listingCount=publicRoot
+      ? `${visibleFolders.length} 个文件夹，共 ${items.length} ${unitLabel}`
+      : `${visibleFolders.length} 个文件夹，${shown.length} ${unitLabel}`;
+  }
+  const foldersOnly=loaded&&!loadError&&!ready&&visibleFolders.length>0&&shown.length===0;
   const selectedEntries=shown.filter(x=>selected.includes(x.id));
   const selectedShown=selectedEntries.map(x=>x.id);
   const selectedPrivateCount=selectedEntries.filter(x=>!x.isPublic).length;
@@ -1013,7 +1021,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
           <div>
             <span className="eyebrow">{cloud?(ready?"FILE LIBRARY":"PUBLIC FILES"):(ready?"JOURNAL":"PUBLIC JOURNAL")}</span>
             <h2 ref={listingTitle} tabIndex={-1}>
-              {(cloud&&category)||(folderId?(activeFolder?.name||"文件夹"):globalSearch?"筛选结果":cloud?(ready?"仓库根目录":"公开文件库"):(ready?"博客根目录":"公开笔记库"))} <em>{loaded?shown.length:"–"}</em>
+              {(cloud&&category)||(folderId?(activeFolder?.name||"文件夹"):globalSearch?"筛选结果":cloud?(ready?"仓库根目录":"公开文件库"):(ready?"博客根目录":"公开笔记库"))} <em>{loaded?listingCount:"–"}</em>
             </h2>
           </div>
           <div className="tools">
@@ -1028,7 +1036,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
             {cloud&&category&&<button className="clear" onClick={()=>setCat("")}>清除筛选 <X size={14}/></button>}
             <label className="search">
               <Search size={16}/>
-              <input value={q} onChange={e=>{setSelected([]);setQ(e.target.value)}} placeholder={cloud?(folderId?"搜索此文件夹…":ready?"搜索整个仓库…":"搜索公开文件…"):(folderId?"搜索此文件夹…":ready?"搜索全部笔记…":"搜索公开笔记…")} aria-label="搜索名称"/>
+              <input value={q} onChange={e=>{setSelected([]);setQ(e.target.value)}} placeholder={cloud?(folderId?"搜索此文件夹…":ready?"搜索整个仓库…":"搜索全部公开文件…"):(folderId?"搜索此文件夹…":ready?"搜索全部笔记…":"搜索公开笔记…")} aria-label="搜索名称"/>
             </label>
             <div className={"sorting"+(sortOpen?" open":"")} ref={sortRef}>
               <button
@@ -1175,7 +1183,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
           </div>
         )}
 
-        <div className={"panel"+(drag?" dragging":"")} aria-busy={!loaded&&!loadError}>
+        {!foldersOnly&&<div className={"panel"+(drag?" dragging":"")} aria-busy={!loaded&&!loadError}>
           <div className="tablehead">
             <span>{cloud?"文件名称":"笔记标题"}</span>
             <span>权限</span>
@@ -1300,7 +1308,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
                   :cloud?"拖入文件，或点此选择上传（新上传默认私密）。"
                   :"写下第一篇学习或生活笔记（新建默认私密）。"}
               </small>
-              {!ready?(
+              {!ready?(!q&&
                 <div className="emptyBtns">
                   <button className="solid" onClick={onLogin}>{hasSavedVault?"口令解锁仓库":"登录私人仓库"}</button>
                 </div>
@@ -1309,7 +1317,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
               ))}
             </div>
           )}
-        </div>
+        </div>}
       </section>
     </main>
 
