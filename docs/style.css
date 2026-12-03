@@ -80,6 +80,24 @@ body {
   overflow-x: hidden;
 }
 
+.siteOpening {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+  color: var(--ink-soft);
+}
+
+.siteOpening p { margin: 0; }
+.siteOpening noscript:has(p) + [role="status"] { display: none; }
+@media (scripting: none) {
+  .siteOpening [role="status"] { display: none; }
+}
+
 /* Balanced colorful backdrop: airy neutral-mist base led gently by new-leaf green */
 .ambientBg {
   position: fixed;
