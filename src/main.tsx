@@ -81,13 +81,14 @@ function App() {
         setSaved(exists);
         setPatMode(exists ? 'unlock' : 'token');
         setRememberPat(canEncryptLocally());
+        if (restoring) return;
         setError('');
         clearInputs();
         checkCloudAuthStatus().then(status => {
             setCloudStatus(status);
         });
         dialog.current?.showModal();
-    }, []);
+    }, [restoring]);
 
     const handleLogout = useCallback(() => {
         clearCloudSession();
@@ -103,10 +104,6 @@ function App() {
         return () => window.removeEventListener('vault-login', open);
     }, [open]);
 
-    useEffect(() => {
-        if (dropToken) return;
-        checkCloudAuthStatus().then(status => setCloudStatus(status));
-    }, [dropToken]);
 
     // Auto-restore cloud session first (works across refreshes & 7-day remembered devices), then legacy PAT tab session
     useEffect(() => {
@@ -130,8 +127,8 @@ function App() {
                         setAuthMode('worker');
                     }
                     return;
-                } catch {
-                    clearCloudSession();
+                } catch (err) {
+                    if ((err as {status?: number}).status === 401) clearCloudSession();
                 }
             }
             if (patTok) {
@@ -142,8 +139,8 @@ function App() {
                         setAuthMode('pat');
                     }
                     return;
-                } catch {
-                    clearSessionToken();
+                } catch (err) {
+                    if ((err as {status?: number}).status === 401) clearSessionToken();
                 }
             }
         })().finally(() => {

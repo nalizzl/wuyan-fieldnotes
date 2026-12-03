@@ -55,7 +55,21 @@ export function getPublicUrl(kind, item) {
         return base + '#note/' + item.id;
     }
     const path = item.publicPath || ('docs/public/files/' + item.id + '/' + safeName(item.name));
-    return rawRoot + encodeRepoPath(path);
+    return new URL(relativeFromDocs(path), isLocalHost() ? 'https://' + owner + '.github.io/' + siteRepo + '/' : location.href).href;
+}
+
+async function fetchAuth(url, init) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+        const response = await fetch(url, {...init, signal: controller.signal});
+        const data = await response.text();
+        return new Response(data, {status: response.status, headers: response.headers});
+    } catch {
+        throw new Error('当前网络无法连接登录服务。仍可浏览公开资料，请稍后重试登录。');
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 async function api(repo, route, method = 'GET', payload, raw = false) {
@@ -63,7 +77,8 @@ async function api(repo, route, method = 'GET', payload, raw = false) {
     const headers = {Authorization: 'Bearer ' + credential, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json'};
     if (payload) headers['Content-Type'] = 'application/json';
     const base = authMode === 'worker' ? WORKER_URL + '/api/gh/' : apiRoot;
-    const response = await fetch(base + repo + (route ? '/' + route : ''), {
+    const send = !route && authMode === 'pat' ? fetchAuth : fetch;
+    const response = await send(base + repo + (route ? '/' + route : ''), {
         method, headers, body: payload && JSON.stringify(payload), cache: 'no-store', referrerPolicy: 'no-referrer'
     });
     if (!response.ok) {
@@ -85,7 +100,8 @@ async function workerJson(path, opts = {}) {
         if (!credential || authMode !== 'worker') throw new Error('请使用云端密码登录后再操作。');
         headers.Authorization = 'Bearer ' + credential;
     }
-    const res = await fetch(WORKER_URL + path, {
+    const send = path === '/health' || path.startsWith('/api/auth/') ? fetchAuth : fetch;
+    const res = await send(WORKER_URL + path, {
         method: opts.method || 'GET',
         headers,
         body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
@@ -224,9 +240,7 @@ export function resolvePublicAssetUrls(repoPath, version) {
     const q = version ? '?v=' + encodeURIComponent(version) : '';
     const localUrl = relativeFromDocs(repoPath) + q;
     const remoteUrl = rawRoot + encodeRepoPath(repoPath) + q;
-    return isLocalHost()
-        ? {src: localUrl, fallbackSrc: remoteUrl}
-        : {src: remoteUrl, fallbackSrc: localUrl};
+    return {src: localUrl, fallbackSrc: remoteUrl};
 }
 
 async function snapshotRepo(repo, catalogPath) {
@@ -293,7 +307,7 @@ function prunePublicFoldersFor(publicCatalog, kind, allFolders) {
 async function fetchPublicJson(repoPath) {
     const localUrl = relativeFromDocs(repoPath) + '?t=' + Date.now();
     const remoteUrl = rawRoot + encodeRepoPath(repoPath) + '?t=' + Date.now();
-    const candidates = isLocalHost() ? [localUrl] : [remoteUrl, localUrl];
+    const candidates = isLocalHost() ? [localUrl] : [localUrl, remoteUrl];
     let lastErr;
     for (const url of candidates) {
         try {
@@ -827,7 +841,7 @@ export async function fetchFileBlob(item, authenticated = true) {
         const repoPath = item.publicPath || ('docs/public/files/' + item.id + '/' + safeName(item.name));
         const localUrl = relativeFromDocs(repoPath);
         const remoteUrl = rawRoot + encodeRepoPath(repoPath);
-        const candidates = isLocalHost() ? [localUrl] : [remoteUrl, localUrl];
+        const candidates = isLocalHost() ? [localUrl] : [localUrl, remoteUrl];
         let lastErr;
         for (const url of candidates) {
             try {

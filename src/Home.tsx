@@ -385,7 +385,6 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   },[ready]);
 
   const reload=useCallback(async(kind:Section)=>{
-    if(restoring){setLoadError("正在恢复登录状态…");setLoaded(false);return;}
     const revision=coverRevision.current;
     const canSyncCover=()=>revision===coverRevision.current&&revision%2===0;
     const token=++seq.current;setLoadError("");setLoaded(false);
@@ -418,7 +417,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
       setRepoDiskBytes(vault.repoDiskBytes);
       setLoaded(true);
     }catch(err){if(token===seq.current)setLoadError((err as Error).message)}
-  },[ready,restoring,syncCoversFromPublic]);
+  },[ready,syncCoversFromPublic]);
 
   useEffect(()=>{
     if(!routeNoteId||!loaded||section!=="notes")return;
