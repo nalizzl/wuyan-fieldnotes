@@ -433,7 +433,9 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   const directoryScroll=useRef<number|null>(null);
   const listingTitle=useRef<HTMLHeadingElement>(null);
   const readRoute=useCallback(()=>{
-    const hash=location.hash;
+    const [hash,query]=location.hash.split("?");
+    const view=new URLSearchParams(query).get("view");
+    setVisFilter(ready&&(view==="private"||view==="public")?view:"all");
     if(hash.startsWith("#folder/")){
       setSection("files");setFolderId(hash.slice(8));setRouteNoteId("");
     }else if(hash.startsWith("#blog-folder/")){
@@ -445,8 +447,8 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     }else{
       setSection("files");setFolderId("");setRouteNoteId("");
     }
-    setSelected([]);lastClickedId.current="";setFolderAction(null);setQ("");setCat("");setVisFilter("all");previewSeq.current++;revokePreviewUrl();setPreview(null);setNote(null);setRemoveList(null);setBatchLinks(null);setDropManagerOpen(false);
-  },[]);
+    setSelected([]);lastClickedId.current="";setFolderAction(null);setQ("");setCat("");previewSeq.current++;revokePreviewUrl();setPreview(null);setNote(null);setRemoveList(null);setBatchLinks(null);setDropManagerOpen(false);
+  },[ready]);
 
   useEffect(()=>{
     readRoute();
@@ -663,25 +665,30 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   const cloud=section==="files",items=cloud?files:notes;
   const activeFolders=cloud?folders:noteFolders;
   const activeFolder=activeFolders.find(f=>f.id===folderId);
-  const globalSearch=!folderId&&Boolean((cloud&&category)||q.trim()||(ready&&visFilter!=="all"));
-  const visibleFolders=!folderId&&!(cloud&&category)&&visFilter==="all"
-    ? activeFolders.filter(f=>f.name.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase()))
+  const globalSearch=!folderId&&Boolean((cloud&&category)||q.trim());
+  const filteredItems=items.filter(x=>!ready||visFilter==="all"||(visFilter==="public"?Boolean(x.isPublic):!x.isPublic));
+  const folderCounts=new Map<string,number>();
+  for(const item of filteredItems){
+    if(item.folderId)folderCounts.set(item.folderId,(folderCounts.get(item.folderId)||0)+1);
+  }
+  const occupiedFolders=new Set(items.map(x=>x.folderId));
+  const visibleFolders=!folderId&&!(cloud&&category)
+    ? activeFolders.filter(f=>f.name.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase())&&(
+        visFilter==="all"||folderCounts.has(f.id)||(visFilter==="private"&&!occupiedFolders.has(f.id))))
     : [];
-  const shown=items
+  const shown=filteredItems
     .filter(x=>globalSearch||(x.folderId||"")===folderId)
-    .filter(x=>!ready||visFilter==="all"||(visFilter==="public"?Boolean(x.isPublic):!x.isPublic))
     .filter(x=>(!cloud||!category||typeOf(x.name).name===category)&&x.name.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase()))
     .sort((a,b)=>sort==="name"?a.name.localeCompare(b.name,"zh"):sort==="size"?b.size-a.size:b.date.localeCompare(a.date));
 
   const unitLabel=cloud?"个文件":"篇笔记";
-  const publicRoot=!ready&&!folderId&&!globalSearch;
   let listingCount=String(shown.length);
-  if(!ready&&visibleFolders.length){
-    listingCount=publicRoot
-      ? `${visibleFolders.length} 个文件夹，共 ${items.length} ${unitLabel}`
+  if(visibleFolders.length){
+    listingCount=!globalSearch
+      ? `${visibleFolders.length} 个文件夹，共 ${filteredItems.length} ${unitLabel}`
       : `${visibleFolders.length} 个文件夹，${shown.length} ${unitLabel}`;
   }
-  const foldersOnly=loaded&&!loadError&&!ready&&visibleFolders.length>0&&shown.length===0;
+  const foldersOnly=loaded&&!loadError&&visibleFolders.length>0&&shown.length===0;
   const selectedEntries=shown.filter(x=>selected.includes(x.id));
   const selectedShown=selectedEntries.map(x=>x.id);
   const selectedPrivateCount=selectedEntries.filter(x=>!x.isPublic).length;
@@ -823,7 +830,13 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   const effectiveCoverMode=cover?resolveCoverMode(cover):"cover";
   const sortOptions=[{value:"date",label:"最近更新"},{value:"name",label:"名称顺序"},{value:"size",label:cloud?"文件大小":"正文大小"}];
   const activeSortLabel=sortOptions.find(o=>o.value===sort)?.label||"最近更新";
-  const rootHash=cloud?"#files":"#blog";
+  const viewSuffix=visFilter==="all"?"":"?view="+visFilter;
+  const rootHash=(cloud?"#files":"#blog")+viewSuffix;
+  function chooseVisibility(view:VisFilter){
+    const hash=location.hash.split("?")[0]||(cloud?"#files":"#blog");
+    history.replaceState(history.state,"",hash+(view==="all"?"":"?view="+view));
+    setSelected([]);setVisFilter(view);
+  }
   const folderHashPrefix=cloud?"#folder/":"#blog-folder/";
   const activeNoteEntry=note?.id?notes.find(n=>n.id===note.id):undefined;
   const anyBusy=busy||batchBusy||Boolean(togglingId);
@@ -1047,9 +1060,9 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
             {!cloud&&storagePill}
             {ready&&(
               <div className="visTabs" role="group" aria-label="可见性筛选">
-                <button type="button" className={visFilter==="all"?"active":""} onClick={()=>{setSelected([]);setVisFilter("all")}}>全部 {loaded?items.length:""}</button>
-                <button type="button" className={visFilter==="private"?"active":""} onClick={()=>{setSelected([]);setVisFilter("private")}}>私密 {loaded?privateCount:""}</button>
-                <button type="button" className={visFilter==="public"?"active":""} onClick={()=>{setSelected([]);setVisFilter("public")}}>公开 {loaded?publicCount:""}</button>
+                <button type="button" className={visFilter==="all"?"active":""} onClick={()=>chooseVisibility("all")}>全部 {loaded?items.length:""}</button>
+                <button type="button" className={visFilter==="private"?"active":""} onClick={()=>chooseVisibility("private")}>私密 {loaded?privateCount:""}</button>
+                <button type="button" className={visFilter==="public"?"active":""} onClick={()=>chooseVisibility("public")}>公开 {loaded?publicCount:""}</button>
               </div>
             )}
             {cloud&&category&&<button className="clear" onClick={()=>setCat("")}>清除筛选 <X size={14}/></button>}
@@ -1193,10 +1206,10 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
         {loaded&&visibleFolders.length>0&&(
           <div className="folderGrid">
             {visibleFolders.map(f=>(
-              <a key={f.id} href={folderHashPrefix+f.id} onClick={openDirectory}>
+              <a key={f.id} href={folderHashPrefix+f.id+viewSuffix} onClick={openDirectory}>
                 <span className="folderGlyph"><FolderIcon size={18}/></span>
                 <span>{f.name}</span>
-                <small>{items.filter(x=>x.folderId===f.id).length} {unitLabel}</small>
+                <small>{folderCounts.get(f.id)||0} {unitLabel}</small>
               </a>
             ))}
           </div>
