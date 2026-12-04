@@ -38,7 +38,7 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
   async function editCatalog(env, edit) {
     const repo = env.PRIVATE_REPO || "wuyan-vault-data";
     for (let attempt = 0; attempt < 4; attempt++) {
-      const info = await githubApi(env, repo, "contents/vault.json?ref=main").catch(error => {
+      const info = await githubApi(env, repo, "contents/vault.json?ref=main&t=" + Date.now()).catch(error => {
         if (error.status !== 404) throw error;
         return null;
       });
@@ -61,16 +61,27 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
     }
   }
 
-  async function register(env, id, object, meta = object.customMetadata) {
-    if (!meta || object.size !== Number(meta.size)) throw new Error("Object size mismatch");
+  function registerFiles(env, files) {
     return editCatalog(env, catalog => {
-      const existing = catalog.files.find(file => file.id === id);
-      if (existing) return {changed: false, value: existing};
-      const folderId = catalog.folders?.some(folder => folder.id === meta.folderId) ? meta.folderId : "";
-      const item = {id, storage: "r2", size: object.size, name: meta.name, date: meta.date, folderId, isPublic: false};
-      catalog.files.push(item);
-      return {changed: true, value: item};
+      const existing = new Map(catalog.files.map(item => [item.id, item]));
+      const folders = new Set(catalog.folders?.map(folder => folder.id));
+      let changed = false;
+      const entries = files.map(({id, size, meta}) => {
+        if (existing.has(id)) return existing.get(id);
+        if (!meta || size !== Number(meta.size)) throw new Error("Object size mismatch");
+        const folderId = folders.has(meta.folderId) ? meta.folderId : "";
+        const item = {id, storage: "r2", size, name: meta.name, date: meta.date, folderId, isPublic: false};
+        catalog.files.push(item);
+        changed = true;
+        return item;
+      });
+      return {changed, value: entries};
     });
+  }
+
+  async function register(env, id, object, meta = object.customMetadata) {
+    const [entry] = await registerFiles(env, [{id, size:object.size, meta}]);
+    return entry;
   }
 
   async function saveDrop(env, bytes, name, folderId) {
@@ -100,6 +111,40 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
       const item = await editCatalog(env, c => ({value: c.files.find(f => f.id === download[1] && f.storage === "r2")}));
       return item ? serveObject(request, env, item, corsHeaders(request, env)) : reply({}, 404);
     }
+    if (path === "documents" && request.method === "POST") {
+      const length = Number(request.headers.get("Content-Length"));
+      if (!length || length > partBytes + 65536) return reply({error:"这批文件过大。"}, 413);
+      const form = await request.formData();
+      const folderId = form.get("folderId");
+      form.delete("folderId");
+      const files = Array.from(form);
+      if (typeof folderId !== "string" || folderId.length > 128 || !files.length || files.length > 16 ||
+          new Set(files.map(([id]) => id)).size !== files.length ||
+          files.some(([id, file]) => !uuid.test(id) || !(file instanceof File) || !file.name.trim() || file.name.length > 255) ||
+          files.reduce((total, [, file]) => total + file.size, 0) > partBytes) return reply({error:"文件信息无效。"}, 400);
+      const stored = [], failed = [];
+      for (let start = 0; start < files.length; start += 4) {
+        const group = files.slice(start, start + 4);
+        const writes = await Promise.allSettled(group.map(async ([id, file]) => {
+          const meta = {name:file.name, size:String(file.size), folderId, date:new Date().toISOString()};
+          // A retried request uses the same IDs. Never overwrite previously uploaded bytes.
+          let object = await env.FILES.put(key(id), await file.arrayBuffer(), {
+            customMetadata: meta, onlyIf: new Headers({"If-None-Match":"*"}),
+          });
+          if (!object) {
+            object = await env.FILES.head(key(id));
+            if (object?.customMetadata?.name !== file.name) throw new Error("Object mismatch");
+          }
+          if (object.size !== file.size) throw new Error("Object size mismatch");
+          return {id, size:object.size, meta};
+        }));
+        writes.forEach((write, i) => {
+          if (write.status === "fulfilled") stored.push(write.value);
+          else failed.push(group[i][0]);
+        });
+      }
+      return reply({entries:stored.length ? await registerFiles(env, stored) : [], failed});
+    }
     if (path === "uploads" && request.method === "POST") {
       const {name, size, folderId} = await request.json();
       if (!Number.isSafeInteger(size) || size < 0 || size > partBytes * maxParts || typeof name !== "string" || !name.trim() || name.length > 255 || (folderId && (typeof folderId !== "string" || folderId.length > 128))) return reply({error: "文件大小或名称无效。"}, 400);
@@ -116,7 +161,7 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
       if (!uploadId) return reply({}, 400);
       const session = env.FILES.resumeMultipartUpload(key(id), uploadId);
       if (action === "part" && request.method === "PUT") {
-        const number = Number(url.searchParams.get("part"));
+        const number = Number(request.headers.get("X-Upload-Part") || url.searchParams.get("part"));
         const len = Number(request.headers.get("Content-Length"));
         if (!Number.isInteger(number) || number < 1 || number > maxParts || len <= 0 || len > partBytes || !request.body) return reply({error:"分片大小无效。"}, 400);
         const bytes = await request.arrayBuffer();
@@ -143,13 +188,14 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
       const {ids} = await request.json();
       if (!Array.isArray(ids) || !ids.length || !ids.every(id=>uuid.test(id))) return reply({}, 400);
       const selected = new Set(ids);
-      const entries = await editCatalog(env, c => ({value: c.files.filter(f=>selected.has(f.id) && f.storage === "r2")}));
-      for (let i=0;i<entries.length;i+=1000) await env.FILES.delete(entries.slice(i,i+1000).map(f=>key(f.id)));
-      const removed = new Set(entries.map(f=>f.id));
+      // Deletes are idempotent. A stale directory read must not skip a requested object.
+      const keys = Array.from(selected, key);
+      for (let i=0; i<keys.length; i+=1000) await env.FILES.delete(keys.slice(i,i+1000));
       return reply(await editCatalog(env, c => {
-        const matches = c.files.filter(f=>removed.has(f.id) && f.storage === "r2");
-        c.files = c.files.filter(f=>!removed.has(f.id) || f.storage !== "r2");
-        return {changed: !!matches.length, value: {deleted: matches.length, unpublished: matches.filter(f=>f.isPublic).length}};
+        const matches = c.files.filter(f=>selected.has(f.id) && f.storage === "r2");
+        c.files = c.files.filter(f=>!selected.has(f.id) || f.storage !== "r2");
+        // Verify the catalog SHA even when this read predates a just-finished upload.
+        return {changed: true, value: {deleted: matches.length, unpublished: matches.filter(f=>f.isPublic).length}};
       }));
     }
     return reply({}, 404);

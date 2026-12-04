@@ -26,7 +26,7 @@ function corsHeaders(request, env) {
   if (origin && allowed.includes(origin)) {
     headers.set("Access-Control-Allow-Origin", origin);
     headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-    headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, X-Vault-Client, X-File-Name, X-Sender-Name");
+    headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, X-Upload-Part, X-Vault-Client, X-File-Name, X-Sender-Name");
     headers.set("Access-Control-Max-Age", "86400");
   }
   return headers;

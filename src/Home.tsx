@@ -188,6 +188,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   const [section,setSection]=useState<Section>("files"),[files,setFiles]=useState<Entry[]>([]),[notes,setNotes]=useState<Entry[]>([]);
   const [category,setCat]=useState(""),[q,setQ]=useState(""),[sort,setSort]=useState("date"),[visFilter,setVisFilter]=useState<VisFilter>("all");
   const [busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[loadError,setLoadError]=useState("");
+  const [uploadProgress,setUploadProgress]=useState("");
   const [progress,setProgress]=useState(""),[notice,setNotice]=useState(""),[drag,setDrag]=useState(false);
   const [removeList,setRemoveList]=useState<Entry[]|null>(null),[note,setNote]=useState<Note|null>(null),[batchLinks,setBatchLinks]=useState<ShareLinkItem[]|null>(null),[preview,setPreview]=useState<FilePreviewState|null>(null);
   const [dropManagerOpen,setDropManagerOpen]=useState(false),[drops,setDrops]=useState<DropRecord[]>([]),[dropsLoading,setDropsLoading]=useState(false),[dropCreating,setDropCreating]=useState(false),[dropRevokingId,setDropRevokingId]=useState("");
@@ -609,19 +610,18 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   async function upload(all:File[]){
     if(!ready){onLogin();return;}
     if(lock.current||!all.length)return;
-    lock.current=true;setBusy(true);setProgress("正在上传 "+all.length+" 个文件…");
+    lock.current=true;setBusy(true);setUploadProgress("正在上传 "+all.length+" 个文件…");
     try{
-      const {saved,entries,failed}=await uploadFiles(all,folderId,setProgress);
-      if(saved){
+      const {saved,failed}=await uploadFiles(all,folderId,setUploadProgress,(entries:Entry[])=>{
         directoryRevision.current++;
-        const addedIds=new Set(entries.map((item:Entry)=>item.id));
+        const addedIds=new Set(entries.map(item=>item.id));
         setFiles(current=>[...current.filter(item=>!addedIds.has(item.id)),...entries]);
-      }
+      });
       setNotice("已上传 "+saved+" 个文件（默认私密）"+(failed.length?"；上传失败："+failed.join("、"):""));
     }catch(err){
       setNotice("保存文件目录失败："+(err as Error).message);
     }finally{
-      setProgress("");setBusy(false);lock.current=false;
+      setUploadProgress("");setBusy(false);lock.current=false;
     }
   }
 
@@ -903,6 +903,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   }
   const folderHashPrefix=cloud?"#folder/":"#blog-folder/";
   const activeNoteEntry=note?.id?notes.find(n=>n.id===note.id):undefined;
+  const deleteBusy=saving||batchBusy||Boolean(togglingId);
   const anyBusy=busy||batchBusy||Boolean(togglingId);
   const filesBytes=files.reduce((s,f)=>s+f.size,0);
   const notesBytes=notes.reduce((s,n)=>s+n.size,0);
@@ -1258,7 +1259,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
                   <button
                     type="button"
                     className="batchBtn dangerBatchBtn"
-                    disabled={anyBusy}
+                    disabled={deleteBusy}
                     onClick={()=>{setNote(null);setBatchLinks(null);setRemoveList(selectedEntries)}}
                   >
                     <Trash2 size={14}/>删除
@@ -1268,7 +1269,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
               <button
                 type="button"
                 className="batchClear"
-                disabled={anyBusy}
+                disabled={deleteBusy}
                 onClick={()=>setSelected([])}
               >
                 取消选择
@@ -1292,6 +1293,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
           </div>
         )}
 
+        {uploadProgress&&<div role="status" className="uploading"><CloudUpload size={18}/> {uploadProgress}</div>}
         {!foldersOnly&&<div className={"panel"+(drag?" dragging":"")} aria-busy={!loaded&&!loadError}>
           <div className="tablehead">
             <span>{cloud?"文件名称":"笔记标题"}</span>
@@ -1393,7 +1395,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
                     {isPub?<Link2 size={14}/>:<Share2 size={14}/>}
                     <span>{isPub?"链接":"分享"}</span>
                   </button>
-                  {ready&&<button className="delBtn" disabled={anyBusy} title="删除" aria-label={"删除 "+x.name} onClick={()=>{setNote(null);setBatchLinks(null);setRemoveList([x])}}><Trash2 size={15}/></button>}
+                  {ready&&<button className="delBtn" disabled={deleteBusy} title="删除" aria-label={"删除 "+x.name} onClick={()=>{setNote(null);setBatchLinks(null);setRemoveList([x])}}><Trash2 size={15}/></button>}
                 </div>
               </div>
             );

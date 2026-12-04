@@ -452,8 +452,8 @@ function entry(catalog, kind, id) {
     return found;
 }
 
-function storageRequest(path, method, body, json = true) {
-    const headers = {Authorization: 'Bearer ' + credential};
+function storageRequest(path, method, body, json = true, extraHeaders = {}) {
+    const headers = {...extraHeaders, Authorization: 'Bearer ' + credential};
     if (json && body !== undefined) headers['Content-Type'] = 'application/json';
     return workerFetch('/api/storage/' + path, {
         method, headers, body: json ? JSON.stringify(body) : body,
@@ -494,33 +494,108 @@ async function uploadObject(file, folderId, progress) {
     const {id, uploadId, partBytes} = state.session;
     const base = 'uploads/' + encodeURIComponent(id) + '/';
     const query = '?uploadId=' + encodeURIComponent(uploadId);
-    const parts = [];
-    for (let start = 0; start < file.size; start += partBytes) {
-        const part = file.slice(start, start + partBytes);
-        const number = parts.length + 1;
-        const hash = await digest(await part.arrayBuffer());
-        let receipt = state.receipts[number - 1];
-        if (!receipt || receipt.hash !== hash) {
-            const url = base + 'part' + query + '&part=' + number;
+    const count = Math.ceil(file.size / partBytes);
+    const parts = new Array(count);
+    let next = 0, acknowledged = 0, failure;
+    async function sendNext() {
+        while (!failure && next < count) {
+            const index = next++;
+            const part = file.slice(index * partBytes, (index + 1) * partBytes);
             try {
-                receipt = {hash, part: await retryTransfer(() => storageRequest(url, 'PUT', part, false))};
+                const hash = await digest(await part.arrayBuffer());
+                let receipt = state.receipts[index];
+                if (!receipt || receipt.hash !== hash) {
+                    const result = await retryTransfer(() => storageRequest(base + 'part' + query, 'PUT', part, false,
+                        {'X-Upload-Part': String(index + 1)}));
+                    receipt = {hash, part: result};
+                    state.receipts[index] = receipt;
+                    remember();
+                }
+                parts[index] = receipt.part;
+                acknowledged += part.size;
+                progress('正在上传 ' + file.name + ' · ' + Math.floor(acknowledged / file.size * 100) + '%');
             } catch (error) {
-                if (error.status === 404 || error.status === 410) forget();
-                throw error;
+                failure ??= error;
             }
-            state.receipts[number - 1] = receipt;
-            remember();
         }
-        parts.push(receipt.part);
-        progress('正在上传 ' + file.name + ' · ' + Math.floor((start + part.size) / file.size * 100) + '%');
+    }
+    await Promise.all(Array.from({length: Math.min(3, count)}, sendNext));
+    if (failure) {
+        if (failure.status === 404 || failure.status === 410) forget();
+        throw failure;
     }
     const entry = await retryTransfer(() => storageRequest(base + 'complete' + query, 'POST', {parts}));
     forget();
     return entry;
 }
 
-export async function uploadFiles(files, folderId, progress) {
+const documentBatchBytes = 8 * 1024 * 1024;
+
+async function uploadDocuments(files, folderId) {
+    let pending = files.map(file => ({id:crypto.randomUUID(), file}));
+    const entries = [];
+    const failed = [];
+    // Keep item IDs stable even if the server committed a batch but its reply was lost.
+    for (let attempt = 0; pending.length && attempt < 3; attempt++) {
+        const form = new FormData();
+        form.append('folderId', folderId || '');
+        for (const {id, file} of pending) form.append(id, file, file.name);
+        try {
+            const result = await storageRequest('documents', 'POST', form, false);
+            entries.push(...result.entries);
+            const retryIds = new Set(result.failed);
+            pending = pending.filter(item => retryIds.has(item.id));
+        } catch (error) {
+            if (attempt === 2 || (error.status && error.status < 500 && ![408,429].includes(error.status))) {
+                failed.push(...pending.map(({file}) => file.name + '（' + error.message + '）'));
+                return {entries, failed};
+            }
+        }
+        if (pending.length && attempt < 2) await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+    }
+    failed.push(...pending.map(({file}) => file.name + '（写入失败）'));
+    return {entries, failed};
+}
+
+async function uploadToObjects(files, folderId, progress, onSaved) {
+    const entries = [], failed = [];
+    let cursor = 0;
+    function saved(items) {
+        entries.push(...items);
+        if (items.length) onSaved?.(items);
+    }
+    while (cursor < files.length) {
+        const file = files[cursor];
+        if (!file.name.trim() || file.name.length > 255) {
+            failed.push(file.name + '（文件名无效）');
+            cursor++;
+        } else if (file.size > documentBatchBytes) {
+            cursor++;
+            try { saved([await uploadObject(file, folderId, progress)]); }
+            catch (error) { failed.push(file.name + '（' + error.message + '）'); }
+        } else {
+            const batch = [];
+            let bytes = 0;
+            while (cursor < files.length && batch.length < 16) {
+                const next = files[cursor];
+                if (bytes + next.size > documentBatchBytes || !next.name.trim() || next.name.length > 255) break;
+                batch.push(next);
+                bytes += next.size;
+                cursor++;
+            }
+            progress('正在上传 ' + (batch.length === 1 ? file.name : batch.length + ' 个文件') + '…');
+            const result = await uploadDocuments(batch, folderId);
+            saved(result.entries);
+            failed.push(...result.failed);
+        }
+        progress('传输完成 ' + cursor + '/' + files.length);
+    }
+    return {saved:entries.length, entries, failed};
+}
+
+export async function uploadFiles(files, folderId, progress, onSaved) {
     const useObjects = authMode === 'worker' && (await findWorkerRoute()).health.objectStorage === true;
+    if (useObjects) return uploadToObjects(files, folderId, progress, onSaved);
     const prepared = new Array(files.length);
     const failed = [];
     let cursor = 0;
@@ -530,10 +605,6 @@ export async function uploadFiles(files, folderId, progress) {
             const index = cursor++;
             const file = files[index];
             try {
-                if (useObjects) {
-                    prepared[index] = await uploadObject(file, folderId, progress);
-                    continue;
-                }
                 if (file.size > limit) throw new Error('GitHub 通道单文件上限为 50 MiB。大文件请使用已启用 R2 的云端密码登录。');
                 const blob = await api(privateRepo, 'git/blobs', 'POST', {
                     encoding: 'base64', content: toBase64(new Uint8Array(await file.arrayBuffer()))
@@ -547,7 +618,7 @@ export async function uploadFiles(files, folderId, progress) {
     }
     await Promise.all(Array.from({length: Math.min(files.length, 2)}, prepareNext));
     const entries = prepared.filter(Boolean);
-    if (entries.length && !useObjects) {
+    if (entries.length) {
         progress('正在保存 ' + entries.length + ' 个文件到目录…');
         await change('Upload ' + entries.length + ' files', (catalog, changes) => {
             if (folderId) entry(catalog, 'folders', folderId);
@@ -557,6 +628,7 @@ export async function uploadFiles(files, folderId, progress) {
             }
         });
     }
+    if (entries.length) onSaved?.(entries);
     return {saved: entries.length, entries, failed};
 }
 
