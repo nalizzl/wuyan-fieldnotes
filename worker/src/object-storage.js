@@ -61,8 +61,7 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
     }
   }
 
-  async function register(env, id, object) {
-    const meta = object.customMetadata;
+  async function register(env, id, object, meta = object.customMetadata) {
     if (!meta || object.size !== Number(meta.size)) throw new Error("Object size mismatch");
     return editCatalog(env, catalog => {
       const existing = catalog.files.find(file => file.id === id);
@@ -76,10 +75,11 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
 
   async function saveDrop(env, bytes, name, folderId) {
     const id = crypto.randomUUID();
-    const obj = await env.FILES.put(key(id), bytes, {customMetadata: {
+    const customMetadata = {
       name, size: String(bytes.byteLength), folderId: folderId || "", date: new Date().toISOString(),
-    }});
-    return register(env, id, obj);
+    };
+    const obj = await env.FILES.put(key(id), bytes, {customMetadata});
+    return register(env, id, obj, customMetadata);
   }
 
   async function handle(request, env) {
@@ -105,7 +105,7 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
       if (!Number.isSafeInteger(size) || size < 0 || size > partBytes * maxParts || typeof name !== "string" || !name.trim() || name.length > 255 || (folderId && (typeof folderId !== "string" || folderId.length > 128))) return reply({error: "文件大小或名称无效。"}, 400);
       const id = crypto.randomUUID();
       const customMetadata = {name, size: String(size), folderId: folderId || "", date: new Date().toISOString()};
-      if (!size) return reply({entry: await register(env, id, await env.FILES.put(key(id), "", {customMetadata}))});
+      if (!size) return reply({entry: await register(env, id, await env.FILES.put(key(id), "", {customMetadata}), customMetadata)});
       const {uploadId} = await env.FILES.createMultipartUpload(key(id), {customMetadata});
       return reply({id, uploadId, partBytes});
     }
@@ -126,7 +126,12 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
       if (action === "complete" && request.method === "POST") {
         const {parts} = await request.json();
         if (!Array.isArray(parts) || !parts.length || parts.length > maxParts || !parts.every((p,i)=>p.partNumber === i+1 && typeof p.etag === "string")) return reply({}, 400);
-        const obj = await env.FILES.head(key(id)) || await session.complete(parts);
+        let obj = await env.FILES.head(key(id));
+        if (!obj) {
+          await session.complete(parts);
+          obj = await env.FILES.head(key(id));
+        }
+        if (!obj) return reply({error:"暂时无法确认上传结果，请重试。"},503);
         return reply(await register(env, id, obj));
       }
       if (action === "abort" && request.method === "DELETE") {
