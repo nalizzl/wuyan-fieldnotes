@@ -81,35 +81,36 @@ function DefaultHeroArtwork({cloud}:{cloud:boolean}){
       <svg className="heroArtSvg" viewBox="0 0 640 400" preserveAspectRatio="xMidYMid slice">
         <defs>
           <linearGradient id="wuyan-base" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor={cloud?"#0e1118":"#101219"}/>
-            <stop offset="54%" stopColor={cloud?"#171c26":"#181b25"}/>
-            <stop offset="100%" stopColor={cloud?"#1f2430":"#21242e"}/>
+            <stop offset="0%" stopColor={cloud?"#bce0fa":"#c4e2f9"}/>
+            <stop offset="52%" stopColor={cloud?"#e3f1fc":"#e8f2fc"}/>
+            <stop offset="100%" stopColor={cloud?"#fff0d6":"#ffefd4"}/>
           </linearGradient>
-          <radialGradient id="wuyan-frost-a" cx="22%" cy="22%" r="54%">
-            <stop offset="0%" stopColor="#d4dde9" stopOpacity="0.16"/>
-            <stop offset="100%" stopColor="#d4dde9" stopOpacity="0"/>
+          <radialGradient id="wuyan-frost-a" cx="18%" cy="20%" r="54%">
+            <stop offset="0%" stopColor="#6dc4f7" stopOpacity="0.46"/>
+            <stop offset="100%" stopColor="#6dc4f7" stopOpacity="0"/>
           </radialGradient>
-          <radialGradient id="wuyan-frost-b" cx="80%" cy="24%" r="48%">
-            <stop offset="0%" stopColor="#e8eef8" stopOpacity="0.18"/>
-            <stop offset="100%" stopColor="#e8eef8" stopOpacity="0"/>
+          <radialGradient id="wuyan-frost-b" cx="82%" cy="22%" r="56%">
+            <stop offset="0%" stopColor="#ffd48a" stopOpacity="0.62"/>
+            <stop offset="52%" stopColor="#ffe7ba" stopOpacity="0.30"/>
+            <stop offset="100%" stopColor="#ffe7ba" stopOpacity="0"/>
           </radialGradient>
-          <radialGradient id="wuyan-frost-c" cx="76%" cy="86%" r="52%">
-            <stop offset="0%" stopColor="#e6c69c" stopOpacity="0.16"/>
-            <stop offset="100%" stopColor="#e6c69c" stopOpacity="0"/>
+          <radialGradient id="wuyan-frost-c" cx="78%" cy="84%" r="52%">
+            <stop offset="0%" stopColor="#ffcea0" stopOpacity="0.44"/>
+            <stop offset="100%" stopColor="#ffcea0" stopOpacity="0"/>
           </radialGradient>
-          <radialGradient id="wuyan-frost-d" cx="22%" cy="86%" r="46%">
-            <stop offset="0%" stopColor="#b8c0dc" stopOpacity="0.13"/>
-            <stop offset="100%" stopColor="#b8c0dc" stopOpacity="0"/>
+          <radialGradient id="wuyan-frost-d" cx="22%" cy="86%" r="48%">
+            <stop offset="0%" stopColor="#92d8f8" stopOpacity="0.38"/>
+            <stop offset="100%" stopColor="#92d8f8" stopOpacity="0"/>
           </radialGradient>
           <linearGradient id="wuyan-ribbon-1" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.14"/>
-            <stop offset="52%" stopColor="#cbd5e1" stopOpacity="0.06"/>
-            <stop offset="100%" stopColor="#e2e8f0" stopOpacity="0.10"/>
+            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.84"/>
+            <stop offset="50%" stopColor="#e2f3ff" stopOpacity="0.48"/>
+            <stop offset="100%" stopColor="#fff2db" stopOpacity="0.62"/>
           </linearGradient>
           <linearGradient id="wuyan-ribbon-2" x1="0%" y1="100%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="#e2e8f0" stopOpacity="0.10"/>
-            <stop offset="54%" stopColor="#ffffff" stopOpacity="0.16"/>
-            <stop offset="100%" stopColor="#e6c8a0" stopOpacity="0.08"/>
+            <stop offset="0%" stopColor="#d8eeff" stopOpacity="0.54"/>
+            <stop offset="52%" stopColor="#ffffff" stopOpacity="0.82"/>
+            <stop offset="100%" stopColor="#ffebd0" stopOpacity="0.64"/>
           </linearGradient>
         </defs>
         <rect width="640" height="400" fill="url(#wuyan-base)"/>
@@ -119,36 +120,34 @@ function DefaultHeroArtwork({cloud}:{cloud:boolean}){
         <rect width="640" height="400" fill="url(#wuyan-frost-d)"/>
         {cloud?(
           <>
-            <path d="M-40 198 C110 128, 260 236, 434 156 C535 108, 608 124, 680 96 L680 286 C560 330, 420 236, 266 300 C140 352, 36 312, -40 278 Z" fill="url(#wuyan-ribbon-1)"/>
-            <path d="M-30 332 C130 256, 290 354, 470 268 C552 228, 616 238, 670 218 L670 430 L-30 430 Z" fill="url(#wuyan-ribbon-2)"/>
-            <circle cx="506" cy="106" r="76" fill="#eef3fb" fillOpacity="0.06"/>
-            <circle cx="506" cy="106" r="48" fill="#eef3fb" fillOpacity="0.11"/>
-            <circle cx="506" cy="106" r="24" fill="#f7f9fd" fillOpacity="0.88"/>
+            <path d="M-40 192 C110 118, 260 232, 434 148 C535 100, 608 118, 680 88 L680 282 C560 328, 420 230, 266 296 C140 350, 36 308, -40 274 Z" fill="url(#wuyan-ribbon-1)"/>
+            <path d="M-30 330 C130 250, 290 354, 470 264 C552 222, 616 234, 670 212 L670 430 L-30 430 Z" fill="url(#wuyan-ribbon-2)"/>
+            <circle cx="512" cy="98" r="82" fill="#ffe2a8" fillOpacity="0.34"/>
+            <circle cx="512" cy="98" r="52" fill="#fff1cf" fillOpacity="0.56"/>
+            <circle cx="512" cy="98" r="28" fill="#fffaf0" fillOpacity="0.94"/>
           </>
         ):(
           <>
-            <path d="M-40 120 C130 202, 290 112, 460 198 C555 248, 615 224, 680 198 L680 420 L-40 420 Z" fill="url(#wuyan-ribbon-1)"/>
-            <path d="M-30 290 C150 208, 320 314, 490 236 C565 202, 620 216, 670 198 L670 430 L-30 430 Z" fill="url(#wuyan-ribbon-2)"/>
-            <circle cx="148" cy="112" r="72" fill="#eef3fb" fillOpacity="0.06"/>
-            <circle cx="148" cy="112" r="44" fill="#eef3fb" fillOpacity="0.11"/>
-            <circle cx="148" cy="112" r="22" fill="#f7f9fd" fillOpacity="0.86"/>
+            <path d="M-40 114 C130 198, 290 106, 460 194 C555 244, 615 220, 680 194 L680 420 L-40 420 Z" fill="url(#wuyan-ribbon-1)"/>
+            <path d="M-30 288 C150 202, 320 312, 490 230 C565 196, 620 210, 670 192 L670 430 L-30 430 Z" fill="url(#wuyan-ribbon-2)"/>
+            <circle cx="146" cy="106" r="78" fill="#ffe2a8" fillOpacity="0.34"/>
+            <circle cx="146" cy="106" r="48" fill="#fff1cf" fillOpacity="0.56"/>
+            <circle cx="146" cy="106" r="26" fill="#fffaf0" fillOpacity="0.94"/>
           </>
         )}
-        <g fill="#f8fafc">
-          <circle cx="88" cy="58" r="1.9" fillOpacity="0.82"/>
-          <circle cx="178" cy="92" r="1.3" fillOpacity="0.58"/>
-          <circle cx="286" cy="54" r="2.2" fillOpacity="0.78"/>
-          <circle cx="378" cy="106" r="1.5" fillOpacity="0.62"/>
-          <circle cx="436" cy="52" r="1.6" fillOpacity="0.70"/>
-          <circle cx="578" cy="154" r="2.1" fillOpacity="0.76"/>
-          <circle cx="248" cy="186" r="1.4" fillOpacity="0.54"/>
-          <circle cx="468" cy="212" r="1.8" fillOpacity="0.68"/>
-          <circle cx="116" cy="246" r="1.9" fillOpacity="0.66"/>
-          <circle cx="348" cy="284" r="1.6" fillOpacity="0.60"/>
-          <circle cx="552" cy="272" r="1.3" fillOpacity="0.55"/>
-          <circle cx="84" cy="330" r="1.5" fillOpacity="0.52"/>
-          <circle cx="316" cy="144" r="1.2" fillOpacity="0.48"/>
-          <circle cx="584" cy="74" r="1.5" fillOpacity="0.64"/>
+        <g fill="#ffffff">
+          <circle cx="88" cy="58" r="2.2" fillOpacity="0.92"/>
+          <circle cx="178" cy="92" r="1.6" fillOpacity="0.80"/>
+          <circle cx="286" cy="54" r="2.5" fillOpacity="0.92"/>
+          <circle cx="378" cy="106" r="1.8" fillOpacity="0.84"/>
+          <circle cx="436" cy="52" r="1.9" fillOpacity="0.86"/>
+          <circle cx="578" cy="154" r="2.3" fillOpacity="0.88"/>
+          <circle cx="248" cy="186" r="1.6" fillOpacity="0.78"/>
+          <circle cx="468" cy="212" r="2.0" fillOpacity="0.84"/>
+          <circle cx="116" cy="246" r="2.1" fillOpacity="0.86"/>
+          <circle cx="348" cy="284" r="1.8" fillOpacity="0.80"/>
+          <circle cx="552" cy="272" r="1.5" fillOpacity="0.76"/>
+          <circle cx="84" cy="330" r="1.7" fillOpacity="0.78"/>
         </g>
       </svg>
       <div className="heroFloatStack">
@@ -908,26 +907,26 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
       <svg className="ambientRibbons" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
         <defs>
           <linearGradient id="bg-silk-a" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#cbd5e1" stopOpacity="0.08"/>
-            <stop offset="52%" stopColor="#94a3b8" stopOpacity="0.05"/>
-            <stop offset="100%" stopColor="#e2e8f0" stopOpacity="0.07"/>
+            <stop offset="0%" stopColor="#72c4f6" stopOpacity="0.32"/>
+            <stop offset="54%" stopColor="#bce2fb" stopOpacity="0.28"/>
+            <stop offset="100%" stopColor="#ffdfa8" stopOpacity="0.38"/>
           </linearGradient>
           <linearGradient id="bg-silk-b" x1="100%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stopColor="#e4c59e" stopOpacity="0.07"/>
-            <stop offset="52%" stopColor="#94a3b8" stopOpacity="0.05"/>
-            <stop offset="100%" stopColor="#cbd5e1" stopOpacity="0.06"/>
+            <stop offset="0%" stopColor="#ffd79c" stopOpacity="0.34"/>
+            <stop offset="52%" stopColor="#a9dbf8" stopOpacity="0.26"/>
+            <stop offset="100%" stopColor="#d8efff" stopOpacity="0.30"/>
           </linearGradient>
           <linearGradient id="bg-silk-c" x1="0%" y1="50%" x2="100%" y2="50%">
-            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.06"/>
-            <stop offset="54%" stopColor="#b8c4d8" stopOpacity="0.05"/>
-            <stop offset="100%" stopColor="#d8cce8" stopOpacity="0.06"/>
+            <stop offset="0%" stopColor="#d2ecff" stopOpacity="0.36"/>
+            <stop offset="54%" stopColor="#fff7e6" stopOpacity="0.36"/>
+            <stop offset="100%" stopColor="#ffd8a8" stopOpacity="0.34"/>
           </linearGradient>
         </defs>
         <path d="M-120 250 C220 80, 540 350, 880 175 C1140 40, 1340 120, 1560 65 L1560 390 C1280 460, 1020 310, 720 430 C420 550, 160 440, -120 490 Z" fill="url(#bg-silk-a)"/>
         <path d="M-100 660 C240 500, 560 760, 920 590 C1180 470, 1360 540, 1560 470 L1560 960 L-100 960 Z" fill="url(#bg-silk-b)"/>
         <path d="M180 -60 C460 150, 740 80, 1060 280 C1260 400, 1390 360, 1540 320 L1540 540 C1280 610, 1020 480, 740 560 C420 650, 180 480, -80 560 L-80 -60 Z" fill="url(#bg-silk-c)"/>
       </svg>
-      <span className="orb orbGlacier"/><span className="orb orbIce"/><span className="orb orbAurora"/><span className="orb orbTwilight"/><span className="orb orbHearth"/>
+      <span className="orb orbGlacier"/><span className="orb orbIce"/><span className="orb orbSun"/><span className="orb orbTwilight"/><span className="orb orbHearth"/>
       <div className="snowMistBottom"/>
     </div>
     <SnowScene enabled={snowOn}/>
@@ -948,7 +947,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
           className={"snowToggle"+(snowOn?" active":"")}
           aria-pressed={snowOn}
           aria-label={snowOn?"暂停飘雪":"开启飘雪"}
-          title={snowOn?"深冬静夜飘雪中 · 点击切换静雪":"当前静雪 · 点击开启飘雪"}
+          title={snowOn?"晴雪冬阳飘雪中 · 点击切换静雪":"当前静雪 · 点击开启飘雪"}
           onClick={toggleSnow}
         >
           <Snowflake size={15}/>

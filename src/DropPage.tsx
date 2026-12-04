@@ -126,20 +126,20 @@ export default function DropPage({token}: {token: string}) {
         <svg className="ambientRibbons" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
           <defs>
             <linearGradient id="drop-silk-a" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#cbd5e1" stopOpacity="0.08"/>
-              <stop offset="52%" stopColor="#94a3b8" stopOpacity="0.05"/>
-              <stop offset="100%" stopColor="#e2e8f0" stopOpacity="0.07"/>
+              <stop offset="0%" stopColor="#72c4f6" stopOpacity="0.32"/>
+              <stop offset="54%" stopColor="#bce2fb" stopOpacity="0.28"/>
+              <stop offset="100%" stopColor="#ffdfa8" stopOpacity="0.38"/>
             </linearGradient>
             <linearGradient id="drop-silk-b" x1="100%" y1="0%" x2="0%" y2="100%">
-              <stop offset="0%" stopColor="#e4c59e" stopOpacity="0.07"/>
-              <stop offset="52%" stopColor="#94a3b8" stopOpacity="0.05"/>
-              <stop offset="100%" stopColor="#cbd5e1" stopOpacity="0.06"/>
+              <stop offset="0%" stopColor="#ffd79c" stopOpacity="0.34"/>
+              <stop offset="52%" stopColor="#a9dbf8" stopOpacity="0.26"/>
+              <stop offset="100%" stopColor="#d8efff" stopOpacity="0.30"/>
             </linearGradient>
           </defs>
           <path d="M-120 250 C220 80, 540 350, 880 175 C1140 40, 1340 120, 1560 65 L1560 390 C1280 460, 1020 310, 720 430 C420 550, 160 440, -120 490 Z" fill="url(#drop-silk-a)"/>
           <path d="M-100 660 C240 500, 560 760, 920 590 C1180 470, 1360 540, 1560 470 L1560 960 L-100 960 Z" fill="url(#drop-silk-b)"/>
         </svg>
-        <span className="orb orbGlacier"/><span className="orb orbIce"/><span className="orb orbAurora"/><span className="orb orbTwilight"/>
+        <span className="orb orbGlacier"/><span className="orb orbIce"/><span className="orb orbSun"/><span className="orb orbHearth"/>
         <div className="snowMistBottom"/>
       </div>
       <SnowScene enabled={true}/>

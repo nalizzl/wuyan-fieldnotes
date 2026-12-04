@@ -15,6 +15,7 @@ type Flake = {
   spin: number;
   spinSpeed: number;
   tint: string;
+  sunlit: boolean;
 };
 
 function rand(min: number, max: number) {
@@ -23,42 +24,45 @@ function rand(min: number, max: number) {
 
 function makeFlake(w: number, h: number, layer: "back" | "front", randomY: boolean): Flake {
   const roll = Math.random();
+  const sunlit = Math.random() > 0.78; // ~22% catch warm winter sunlight like diamond dust
   if (layer === "front") {
-    const isBokeh = roll > 0.72;
-    const isCrystal = !isBokeh && roll > 0.42;
+    const isBokeh = roll > 0.74;
+    const isCrystal = !isBokeh && roll > 0.30;
     return {
       x: rand(0, w),
       y: randomY ? rand(0, h) : rand(-40, -6),
-      r: isBokeh ? rand(4.6, 7.6) : isCrystal ? rand(3.2, 5.2) : rand(1.6, 2.8),
-      vy: isBokeh ? rand(0.45, 0.85) : rand(0.42, 0.92),
+      r: isBokeh ? rand(5.4, 8.8) : isCrystal ? rand(4.4, 6.8) : rand(2.2, 3.8),
+      vy: isBokeh ? rand(0.42, 0.80) : rand(0.40, 0.88),
       vx: rand(-0.14, 0.22),
       swayAmp: rand(0.24, 0.56),
       swayFreq: rand(0.00048, 0.00095),
       phase: rand(0, Math.PI * 2),
-      alpha: isBokeh ? rand(0.14, 0.28) : isCrystal ? rand(0.32, 0.58) : rand(0.40, 0.68),
+      alpha: isBokeh ? rand(0.42, 0.64) : isCrystal ? rand(0.84, 0.98) : rand(0.84, 0.98),
       kind: isBokeh ? "bokeh" : isCrystal ? "crystal" : "dot",
       spin: rand(0, Math.PI * 2),
       spinSpeed: rand(-0.005, 0.005),
-      tint: roll > 0.84 ? "246, 232, 212" : "242, 246, 252",
+      tint: sunlit ? "255, 246, 222" : "255, 255, 255",
+      sunlit,
     };
   }
 
-  const isBokeh = roll > 0.86;
-  const isCrystal = !isBokeh && roll > 0.68;
+  const isBokeh = roll > 0.84;
+  const isCrystal = !isBokeh && roll > 0.58;
   return {
     x: rand(0, w),
     y: randomY ? rand(0, h) : rand(-36, -4),
-    r: isBokeh ? rand(4.0, 6.8) : isCrystal ? rand(2.4, 4.0) : rand(0.9, 2.2),
-    vy: isBokeh ? rand(0.22, 0.48) : rand(0.24, 0.74),
+    r: isBokeh ? rand(4.8, 8.2) : isCrystal ? rand(3.2, 5.4) : rand(1.5, 3.0),
+    vy: isBokeh ? rand(0.22, 0.48) : rand(0.26, 0.74),
     vx: rand(-0.12, 0.18),
-    swayAmp: rand(0.16, 0.46),
-    swayFreq: rand(0.00040, 0.00090),
+    swayAmp: rand(0.18, 0.46),
+    swayFreq: rand(0.00042, 0.00090),
     phase: rand(0, Math.PI * 2),
-    alpha: isBokeh ? rand(0.15, 0.30) : isCrystal ? rand(0.44, 0.78) : rand(0.38, 0.82),
+    alpha: isBokeh ? rand(0.40, 0.62) : isCrystal ? rand(0.76, 0.96) : rand(0.76, 0.96),
     kind: isBokeh ? "bokeh" : isCrystal ? "crystal" : "dot",
     spin: rand(0, Math.PI * 2),
     spinSpeed: rand(-0.004, 0.004),
-    tint: roll < 0.12 ? "244, 229, 206" : roll < 0.36 ? "226, 234, 246" : "255, 255, 255",
+    tint: sunlit ? "255, 245, 220" : "255, 255, 255",
+    sunlit,
   };
 }
 
@@ -66,21 +70,17 @@ function drawCrystal(ctx: CanvasRenderingContext2D, f: Flake) {
   ctx.save();
   ctx.translate(f.x, f.y);
   ctx.rotate(f.spin);
-  // Soft moonlit frost halo around crystal
-  const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, f.r * 1.65);
-  halo.addColorStop(0, `rgba(${f.tint}, ${f.alpha * 0.34})`);
-  halo.addColorStop(1, `rgba(${f.tint}, 0)`);
-  ctx.fillStyle = halo;
-  ctx.beginPath();
-  ctx.arc(0, 0, f.r * 1.65, 0, Math.PI * 2);
-  ctx.fill();
+  // Crisp sky-blue or warm-gold micro-shadow so sunlit white snowflakes sparkle cleanly
+  ctx.shadowColor = f.sunlit ? "rgba(218, 152, 64, 0.34)" : "rgba(46, 108, 158, 0.28)";
+  ctx.shadowBlur = Math.max(3.2, f.r * 0.85);
+  ctx.shadowOffsetY = 0.8;
 
   ctx.strokeStyle = `rgba(${f.tint}, ${f.alpha})`;
-  ctx.lineWidth = Math.max(0.8, f.r * 0.21);
+  ctx.lineWidth = Math.max(1.1, f.r * 0.22);
   ctx.lineCap = "round";
   const arm = f.r;
-  const branchPos = arm * 0.56;
-  const branchLen = arm * 0.34;
+  const branchPos = arm * 0.55;
+  const branchLen = arm * 0.36;
   for (let i = 0; i < 6; i++) {
     ctx.rotate(Math.PI / 3);
     ctx.beginPath();
@@ -92,9 +92,9 @@ function drawCrystal(ctx: CanvasRenderingContext2D, f: Flake) {
     ctx.lineTo(branchLen * 0.72, -(branchPos + branchLen * 0.65));
     ctx.stroke();
   }
-  ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(1, f.alpha + 0.18)})`;
+  ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(1, f.alpha + 0.06)})`;
   ctx.beginPath();
-  ctx.arc(0, 0, Math.max(0.65, f.r * 0.2), 0, Math.PI * 2);
+  ctx.arc(0, 0, Math.max(0.8, f.r * 0.22), 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
@@ -107,7 +107,7 @@ function drawFlake(ctx: CanvasRenderingContext2D, f: Flake) {
   if (f.kind === "bokeh") {
     const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r);
     grad.addColorStop(0, `rgba(${f.tint}, ${f.alpha})`);
-    grad.addColorStop(0.55, `rgba(${f.tint}, ${f.alpha * 0.42})`);
+    grad.addColorStop(0.58, `rgba(${f.tint}, ${f.alpha * 0.45})`);
     grad.addColorStop(1, `rgba(${f.tint}, 0)`);
     ctx.fillStyle = grad;
     ctx.beginPath();
@@ -115,14 +115,19 @@ function drawFlake(ctx: CanvasRenderingContext2D, f: Flake) {
     ctx.fill();
     return;
   }
-  const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 1.55);
+  ctx.save();
+  ctx.shadowColor = f.sunlit ? "rgba(224, 158, 68, 0.30)" : "rgba(46, 108, 158, 0.24)";
+  ctx.shadowBlur = 3.2;
+  ctx.shadowOffsetY = 0.7;
+  const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 1.42);
   grad.addColorStop(0, `rgba(${f.tint}, ${f.alpha})`);
-  grad.addColorStop(0.6, `rgba(${f.tint}, ${f.alpha * 0.48})`);
+  grad.addColorStop(0.64, `rgba(${f.tint}, ${f.alpha * 0.60})`);
   grad.addColorStop(1, `rgba(${f.tint}, 0)`);
   ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.arc(f.x, f.y, f.r * 1.55, 0, Math.PI * 2);
+  ctx.arc(f.x, f.y, f.r * 1.42, 0, Math.PI * 2);
   ctx.fill();
+  ctx.restore();
 }
 
 export default function SnowScene({enabled = true}: {enabled?: boolean}) {
@@ -162,8 +167,8 @@ export default function SnowScene({enabled = true}: {enabled?: boolean}) {
       frontCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       const compact = width < 720;
-      const backCount = compact ? 52 : 96;
-      const frontCount = compact ? 10 : 18;
+      const backCount = compact ? 56 : 108;
+      const frontCount = compact ? 13 : 24;
       backFlakes = Array.from({length: backCount}, () => makeFlake(width, height, "back", true));
       frontFlakes = Array.from({length: frontCount}, () => makeFlake(width, height, "front", true));
     };
