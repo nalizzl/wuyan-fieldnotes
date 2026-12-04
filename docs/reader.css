@@ -1,8 +1,9 @@
 * { box-sizing: border-box; }
-body { margin: 0; background: #edf2ef; color: #20382e; font: 14px system-ui, sans-serif; }
-nav { position: sticky; top: 0; z-index: 1; display: flex; justify-content: center; align-items: center; gap: 8px; padding: 6px; background: #f5faf7; }
-button { flex: none; padding: 6px 10px; border: 1px solid #c4d7cb; border-radius: 8px; background: white; color: inherit; font: inherit; cursor: pointer; }
-button:disabled { opacity: .48; }
-#status { text-align: center; }
+body { margin: 0; background: #0e1118; color: #f1f4f9; font: 14px system-ui, sans-serif; }
+nav { position: sticky; top: 0; z-index: 1; display: flex; justify-content: center; align-items: center; gap: 8px; padding: 8px; background: rgba(20, 24, 33, 0.92); border-bottom: 1px solid rgba(255, 255, 255, 0.12); backdrop-filter: blur(16px); }
+button { flex: none; padding: 6px 12px; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 999px; background: rgba(255, 255, 255, 0.08); color: inherit; font: inherit; cursor: pointer; }
+button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.16); }
+button:disabled { opacity: .42; }
+#status { text-align: center; color: #aeb7c6; }
 main { max-width: 1000px; margin: 0 auto; }
 canvas { width: 100%; height: auto; vertical-align: top; background: white; }
