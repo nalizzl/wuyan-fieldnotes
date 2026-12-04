@@ -784,9 +784,10 @@ main { padding-top: 28px; position: relative; z-index: 1; }
 .cat {
   position: relative;
   text-align: left;
-  padding: 20px 20px 18px;
+  padding: 20px 20px 16px;
   border-radius: 24px;
-  display: block;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   contain: layout style;
   background:
@@ -794,6 +795,7 @@ main { padding-top: 28px; position: relative; z-index: 1; }
     linear-gradient(142deg, rgba(255, 255, 255, 0.74) 0%, rgba(246, 251, 255, 0.54) 54%, rgba(255, 252, 246, 0.64) 100%);
   border: 1px solid var(--glass-border);
   box-shadow: var(--shadow-card);
+  transition: transform 0.22s var(--ease), background 0.22s var(--ease), border-color 0.22s var(--ease), box-shadow 0.22s var(--ease);
 }
 
 .cat::before {
@@ -823,6 +825,37 @@ main { padding-top: 28px; position: relative; z-index: 1; }
     0 18px 36px -14px var(--glow),
     inset 0 0 0 1px var(--ring-strong),
     inset 0 1.5px 0 rgba(255, 255, 255, 0.96);
+}
+
+.cat.catDragging {
+  transform: translateY(-2px);
+  border: 1.5px dashed var(--ring-strong);
+  background:
+    radial-gradient(260px 170px at 8% 4%, var(--tint-strong), transparent 76%),
+    rgba(255, 255, 255, 0.88);
+  box-shadow: 0 18px 36px -14px var(--glow);
+}
+
+.cat:has(.catMain:focus-visible) {
+  outline: 2px solid var(--ring-strong);
+  outline-offset: 2px;
+}
+
+.catMain {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  color: inherit;
+}
+.catMain:focus-visible { outline: none; }
+.catMain::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
 }
 
 /* 4 Sunlit Winter-Morning Pastels: Clear Sky Blue, Warm Winter Sun Gold, Dawn Coral, Frost Aqua */
@@ -878,8 +911,61 @@ main { padding-top: 28px; position: relative; z-index: 1; }
 .catIcon { width: 40px; height: 40px; border-radius: 13px; }
 .cat .code { font-weight: 700; color: var(--ink-tone); letter-spacing: 0.1em; opacity: 0.92; }
 .catName, .count { display: block; position: relative; }
-.catName { margin: 14px 0 4px; font-size: 16.5px; font-weight: 720; color: var(--ink); }
-.count { color: var(--ink-soft); font-size: 13px; font-weight: 520; opacity: 0.88; }
+.catName { margin: 14px 0 0; font-size: 16.5px; font-weight: 720; color: var(--ink); }
+.count { color: var(--ink-soft); font-size: 13px; font-weight: 520; opacity: 0.88; white-space: nowrap; }
+
+.catFoot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+}
+.catActions {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.catActionBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 640;
+  color: var(--ink-tone);
+  background: rgba(255, 255, 255, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 4px 12px -6px var(--glow), inset 0 1px 0 #ffffff;
+  white-space: nowrap;
+  transition: transform 0.18s var(--ease), background 0.18s var(--ease), border-color 0.18s var(--ease), box-shadow 0.18s var(--ease);
+}
+.catUploadBtn {
+  padding: 0 10px;
+  gap: 4px;
+}
+.catDownBtn {
+  width: 28px;
+  padding: 0;
+}
+.catActionBtn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background: var(--tile);
+  border-color: var(--ring);
+  box-shadow: 0 7px 16px -7px var(--glow), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+.catActionBtn:active:not(:disabled) {
+  transform: translateY(0);
+}
+.catActionBtn:disabled {
+  opacity: 0.56;
+  cursor: not-allowed;
+}
 
 /* ===== File Library Controls & Frosted Glass Panel ===== */
 .listing { scroll-margin-top: 86px; }
@@ -2459,9 +2545,13 @@ dialog.dropManagerDialog {
   .categories, .listing { margin-top: 22px; }
   .sectionHead h2 { font-size: 20px; }
   .grid { gap: 10px; }
-  .cat { padding: 14px 15px; border-radius: 19px; }
+  .cat { padding: 14px 14px 12px; border-radius: 19px; }
   .catIcon { width: 34px; height: 34px; border-radius: 10px; }
   .catName { margin-top: 10px; font-size: 15px; }
+  .catFoot { flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .catActionBtn { height: 26px; font-size: 11.5px; }
+  .catUploadBtn { padding: 0 8px; gap: 3px; }
+  .catDownBtn { width: 26px; }
 
   .listHead { display: block; }
   .tools { margin-top: 12px; gap: 7px; }

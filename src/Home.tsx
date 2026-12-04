@@ -68,10 +68,10 @@ type Section="files"|"notes";
 type VisFilter="all"|"private"|"public";
 
 const types=[
-  {name:"文档资料",short:"DOCS",icon:FileText,color:"sprout",ext:/^(pdf|docx?|pptx?|xlsx?|txt|md|csv|rtf|epub|od[tps])$/i},
-  {name:"图片素材",short:"IMAGES",icon:ImageIcon,color:"sky",ext:/^(jpe?g|png|gif|webp|svg|heic|heif|bmp|tiff?|avif|raw)$/i},
-  {name:"影音文件",short:"MEDIA",icon:Clapperboard,color:"peach",ext:/^(mp[34]|mov|wav|m4[av]|aac|flac|ogg|avi|webm|mkv)$/i},
-  {name:"其他文件",short:"OTHERS",icon:Package,color:"wisteria",ext:/.*/}
+  {name:"文档资料",short:"DOCS",icon:FileText,color:"sprout",ext:/^(pdf|docx?|pptx?|xlsx?|txt|md|csv|rtf|epub|od[tps])$/i,accept:".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.md,.csv,.rtf,.epub,.odt,.odp,.ods"},
+  {name:"图片素材",short:"IMAGES",icon:ImageIcon,color:"sky",ext:/^(jpe?g|png|gif|webp|svg|heic|heif|bmp|tiff?|avif|raw)$/i,accept:"image/*,.heic,.heif,.raw"},
+  {name:"影音文件",short:"MEDIA",icon:Clapperboard,color:"peach",ext:/^(mp[34]|mov|wav|m4[av]|aac|flac|ogg|avi|webm|mkv)$/i,accept:"audio/*,video/*,.mp3,.mp4,.mov,.wav,.m4a,.m4v,.aac,.flac,.ogg,.avi,.webm,.mkv"},
+  {name:"其他文件",short:"OTHERS",icon:Package,color:"wisteria",ext:/.*/,accept:""}
 ];
 const typeOf=(s:string)=>{const ext=s.includes(".")?s.split(".").pop()||"":"";return types.find(t=>t.ext.test(ext))!};
 const limitForPreview=64*1024*1024;
@@ -266,7 +266,8 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   const [dropTitle,setDropTitle]=useState(""),[dropNote,setDropNote]=useState(""),[dropFolderId,setDropFolderId]=useState(""),[dropHours,setDropHours]=useState(72),[dropMaxFiles,setDropMaxFiles]=useState(0),[dropMaxMb,setDropMaxMb]=useState(25),[dropError,setDropError]=useState("");
   const previewSeq=useRef(0),previewUrlRef=useRef("");
   const [editing,setEditing]=useState(false),[saving,setSaving]=useState(false),[batchBusy,setBatchBusy]=useState(false),[togglingId,setTogglingId]=useState("");
-  const picker=useRef<HTMLInputElement>(null),coverPicker=useRef<HTMLInputElement>(null),list=useRef<HTMLElement>(null),lock=useRef(false),seq=useRef(0),modal=useRef<HTMLDialogElement>(null);
+  const picker=useRef<HTMLInputElement>(null),catPickers=useRef<Record<string,HTMLInputElement|null>>({}),coverPicker=useRef<HTMLInputElement>(null),list=useRef<HTMLElement>(null),lock=useRef(false),seq=useRef(0),modal=useRef<HTMLDialogElement>(null);
+  const [catDrag,setCatDrag]=useState("");
   const [folders,setFolders]=useState<Folder[]>([]),[noteFolders,setNoteFolders]=useState<Folder[]>([]),[folderId,setFolderId]=useState(""),[selected,setSelected]=useState<string[]>([]),[folderAction,setFolderAction]=useState<FolderAction|null>(null);
   const [objectStorage,setObjectStorage]=useState(false);
   const [repoDiskBytes,setRepoDiskBytes]=useState(0);
@@ -752,6 +753,45 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     }
   }
 
+  function triggerCategoryUpload(catName:string){
+    if(!ready){onLogin();return;}
+    if(busy)return;
+    catPickers.current[catName]?.click();
+  }
+
+  function handleCategoryUploadFiles(catName:string,picked:File[]){
+    if(!picked.length)return;
+    if(category&&category!==catName)setCat(catName);
+    list.current?.scrollIntoView({behavior:"smooth",block:"start"});
+    void upload(picked);
+  }
+
+  async function handleCategoryDownload(catName:string,catEntries:Entry[]){
+    if(!catEntries.length||batchBusy||downloadingId)return;
+    if(catEntries.length===1){
+      list.current?.scrollIntoView({behavior:"smooth",block:"start"});
+      await handleDownloadFile(catEntries[0]);
+      return;
+    }
+    if(!confirm(`确认批量下载「${catName}」分类下的 ${catEntries.length} 个文件？`))return;
+    list.current?.scrollIntoView({behavior:"smooth",block:"start"});
+    setBatchBusy(true);
+    try{
+      const failed=await downloadBatch("files",catEntries,ready,(p:TransferProgress|string)=>setTaskTransfer(toTransferProgress(p,"download")));
+      setTaskTransfer(null);
+      setNotice(
+        failed.length
+          ? `部分下载失败：${failed.join("、")}`
+          : `已下载「${catName}」分类下的 ${catEntries.length} 个文件`
+      );
+    }catch(err){
+      setTaskTransfer(null);
+      setNotice((err as Error).message||"批量下载失败");
+    }finally{
+      setBatchBusy(false);
+    }
+  }
+
   async function saveNote(){
     if(!note||saving)return;
     setSaving(true);
@@ -1204,16 +1244,78 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
             {storagePill}
           </div>
           <div className="grid">
-            {types.map(t=>(
-              <button key={t.name} className={"cat "+t.color+(category===t.name?" selected":"")} aria-pressed={category===t.name} onClick={()=>chooseType(t.name)}>
-                <span className="catTop">
-                  <span className="catIcon"><t.icon size={20}/></span>
-                  <span className="code">{t.short}</span>
-                </span>
-                <span className="catName">{t.name}</span>
-                <span className="count">{loaded?files.filter(x=>(!folderId||x.folderId===folderId)&&typeOf(x.name).name===t.name).length:"—"} 个文件</span>
-              </button>
-            ))}
+            {types.map(t=>{
+              const catEntries=filteredItems.filter(x=>(!folderId||(x.folderId||"")===folderId)&&typeOf(x.name).name===t.name);
+              const isCatDragging=catDrag===t.name;
+              return (
+                <div
+                  key={t.name}
+                  className={"cat "+t.color+(category===t.name?" selected":"")+(isCatDragging?" catDragging":"")}
+                  onDragOver={e=>{if(!ready)return;e.preventDefault();e.stopPropagation();setCatDrag(t.name)}}
+                  onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setCatDrag(curr=>curr===t.name?"":curr)}}
+                  onDrop={e=>{
+                    if(!ready)return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setCatDrag("");
+                    handleCategoryUploadFiles(t.name,Array.from(e.dataTransfer.files));
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="catMain"
+                    aria-pressed={category===t.name}
+                    onClick={()=>chooseType(t.name)}
+                  >
+                    <span className="catTop">
+                      <span className="catIcon"><t.icon size={20}/></span>
+                      <span className="code">{t.short}</span>
+                    </span>
+                    <span className="catName">{t.name}</span>
+                  </button>
+                  <div className="catFoot">
+                    <span className="count">{loaded?`${catEntries.length} 个文件`:"—"}</span>
+                    <div className="catActions">
+                      {loaded&&catEntries.length>0&&(
+                        <button
+                          type="button"
+                          className="catActionBtn catDownBtn"
+                          disabled={batchBusy||Boolean(downloadingId)}
+                          aria-label={`下载${t.name}全部 ${catEntries.length} 个文件`}
+                          title={catEntries.length===1?`下载 ${catEntries[0].name}`:`批量下载「${t.name}」全部 ${catEntries.length} 个文件`}
+                          onClick={()=>handleCategoryDownload(t.name,catEntries)}
+                        >
+                          <Download size={13}/>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="catActionBtn catUploadBtn"
+                        disabled={busy}
+                        aria-label={`传输上传${t.name}`}
+                        title={ready?`选择并上传${t.name}（也可直接拖拽到此卡片）`:`登录后上传${t.name}`}
+                        onClick={()=>triggerCategoryUpload(t.name)}
+                      >
+                        {busy?<RefreshCw size={12} className="spinIcon"/>:<Upload size={12.5}/>}
+                        <span>{busy?"传输中":"上传"}</span>
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="file"
+                    multiple
+                    accept={t.accept||undefined}
+                    hidden
+                    ref={el=>{catPickers.current[t.name]=el}}
+                    onChange={e=>{
+                      const picked=Array.from(e.target.files||[]);
+                      e.target.value="";
+                      handleCategoryUploadFiles(t.name,picked);
+                    }}
+                  />
+                </div>
+              );
+            })}
           </div>
         </section>
       )}
