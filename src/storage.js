@@ -452,6 +452,148 @@ function entry(catalog, kind, id) {
     return found;
 }
 
+const STREAM_DOWNLOAD_LIMIT = 40 * 1024 * 1024; // Files <= 40 MiB stream in-app with live progress; larger files hand off directly to native browser download
+
+function createProgressMeter(direction, totalBytes, totalCount, emit) {
+    const startedAt = performance.now();
+    let lastSampleAt = startedAt;
+    let lastSampleBytes = 0;
+    let emaSpeed = 0;
+    let lastEmitAt = 0;
+
+    return function report({label, phase = '', loadedBytes = 0, total = totalBytes, doneCount = 0, percentOverride = undefined, force = false}) {
+        if (!emit) return;
+        const now = performance.now();
+        if (!force && now - lastEmitAt < 75) return;
+
+        const clampedLoaded = total > 0 ? Math.min(total, Math.max(0, loadedBytes)) : Math.max(0, loadedBytes);
+        const dtSec = (now - lastSampleAt) / 1000;
+        if (dtSec >= 0.14 && clampedLoaded >= lastSampleBytes) {
+            const inst = (clampedLoaded - lastSampleBytes) / dtSec;
+            emaSpeed = emaSpeed > 0 ? emaSpeed * 0.72 + inst * 0.28 : inst;
+            lastSampleAt = now;
+            lastSampleBytes = clampedLoaded;
+        }
+        lastEmitAt = now;
+
+        let percent = percentOverride;
+        if (percent === undefined) {
+            percent = total > 0 ? Math.min(100, Math.round((clampedLoaded / total) * 100)) : null;
+        }
+        const elapsedMs = now - startedAt;
+        const speedBps = elapsedMs > 250 && emaSpeed > 0 ? emaSpeed : 0;
+        const remaining = total > clampedLoaded ? total - clampedLoaded : 0;
+        const etaSeconds = speedBps > 0 && remaining > 0 ? Math.ceil(remaining / speedBps) : undefined;
+
+        emit({
+            direction,
+            label,
+            phase,
+            percent,
+            loadedBytes: clampedLoaded,
+            totalBytes: total,
+            speedBps,
+            etaSeconds,
+            doneCount,
+            totalCount,
+        });
+    };
+}
+
+function xhrJson(url, {method = 'GET', headers = {}, body = undefined, onUploadProgress = undefined} = {}) {
+    if (typeof XMLHttpRequest === 'undefined') {
+        return fetch(url, {method, headers, body, cache: 'no-store', referrerPolicy: 'no-referrer'}).then(async response => {
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) throw Object.assign(new Error(result.error || '文件传输失败。'), {status: response.status});
+            return result;
+        });
+    }
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open(method, url, true);
+        for (const [key, value] of Object.entries(headers)) {
+            if (value !== undefined && value !== null) xhr.setRequestHeader(key, String(value));
+        }
+        if (onUploadProgress && xhr.upload) {
+            let lastTotal = 0;
+            xhr.upload.onprogress = evt => {
+                if (evt.lengthComputable && evt.total > 0) lastTotal = evt.total;
+                onUploadProgress(evt.loaded, evt.lengthComputable ? evt.total : lastTotal);
+            };
+            xhr.upload.onload = () => {
+                onUploadProgress(lastTotal || 1, lastTotal || 1);
+            };
+        }
+        xhr.onerror = () => reject(new Error('网络连接中断，请重试。'));
+        xhr.onabort = () => reject(new Error('传输已取消。'));
+        xhr.onload = () => {
+            let result = {};
+            try { result = xhr.responseText ? JSON.parse(xhr.responseText) : {}; } catch {}
+            if (xhr.status >= 200 && xhr.status < 300) {
+                resolve(result);
+            } else {
+                reject(Object.assign(new Error(result.error || result.message || ('文件传输失败（' + xhr.status + '）。')), {status: xhr.status}));
+            }
+        };
+        xhr.send(body);
+    });
+}
+
+async function storageUploadRequest(path, method, body, extraHeaders = {}, onUploadProgress = undefined) {
+    const route = await findWorkerRoute();
+    const headers = {...extraHeaders, Authorization: 'Bearer ' + credential};
+    try {
+        return await xhrJson(route.origin + '/api/storage/' + path, {method, headers, body, onUploadProgress});
+    } catch (error) {
+        if (!error.status) routeProbe = undefined;
+        throw error;
+    }
+}
+
+async function readResponseBlobWithProgress(response, fallbackSize, itemName, onProgress) {
+    const headerLength = Number(response.headers?.get?.('Content-Length') || 0);
+    const totalBytes = headerLength > 0 ? headerLength : Math.max(0, Number(fallbackSize) || 0);
+    if (!onProgress || !response.body || typeof response.body.getReader !== 'function') {
+        const blob = await response.blob();
+        onProgress?.({
+            direction: 'download',
+            label: itemName,
+            percent: 100,
+            loadedBytes: blob.size,
+            totalBytes: Math.max(totalBytes, blob.size),
+        });
+        return blob;
+    }
+
+    const meter = createProgressMeter('download', totalBytes, 1, onProgress);
+    const reader = response.body.getReader();
+    const chunks = [];
+    let loaded = 0;
+    meter({label: itemName, phase: '正在接收数据', loadedBytes: 0, total: totalBytes, force: true});
+
+    while (true) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        if (value && value.byteLength) {
+            chunks.push(value);
+            loaded += value.byteLength;
+            const knownTotal = totalBytes > 0 ? Math.max(totalBytes, loaded) : 0;
+            meter({
+                label: itemName,
+                phase: '正在下载',
+                loadedBytes: loaded,
+                total: knownTotal,
+                percentOverride: knownTotal > 0 ? Math.min(99, Math.round((loaded / knownTotal) * 100)) : null,
+            });
+        }
+    }
+
+    const mime = response.headers?.get?.('Content-Type') || 'application/octet-stream';
+    const blob = new Blob(chunks, {type: mime});
+    meter({label: itemName, phase: '已完成', loadedBytes: blob.size, total: Math.max(totalBytes, blob.size), percentOverride: 100, force: true});
+    return blob;
+}
+
 function storageRequest(path, method, body, json = true, extraHeaders = {}) {
     const headers = {...extraHeaders, Authorization: 'Bearer ' + credential};
     if (json && body !== undefined) headers['Content-Type'] = 'application/json';
@@ -475,7 +617,7 @@ async function retryTransfer(send) {
     }
 }
 
-async function uploadObject(file, folderId, progress) {
+async function uploadObject(file, folderId, onBytesProgress) {
     // Remember only transfer receipts. Check the actual bytes before reusing a part.
     const fingerprint = JSON.stringify([folderId || '', file.name, file.size, file.lastModified]);
     const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
@@ -484,8 +626,12 @@ async function uploadObject(file, folderId, progress) {
     let state;
     try { state = JSON.parse(localStorage.getItem(checkpoint)); } catch {}
     if (!state || Date.now() - state.started > 6 * 86400000) {
+        onBytesProgress?.(0, '正在初始化分片传输…', true);
         const session = await storageRequest('uploads', 'POST', {name: file.name, size: file.size, folderId});
-        if (session.entry) return session.entry;
+        if (session.entry) {
+            onBytesProgress?.(file.size, '上传完成', true);
+            return session.entry;
+        }
         state = {session, receipts: [], started: Date.now()};
     }
     const remember = () => {try {localStorage.setItem(checkpoint, JSON.stringify(state));} catch {}};
@@ -496,7 +642,14 @@ async function uploadObject(file, folderId, progress) {
     const query = '?uploadId=' + encodeURIComponent(uploadId);
     const count = Math.ceil(file.size / partBytes);
     const parts = new Array(count);
-    let next = 0, acknowledged = 0, failure;
+    const partLoaded = new Float64Array(count);
+    const sumLoaded = () => {
+        let s = 0;
+        for (let i = 0; i < count; i++) s += partLoaded[i];
+        return Math.min(file.size, s);
+    };
+
+    let next = 0, failure;
     async function sendNext() {
         while (!failure && next < count) {
             const index = next++;
@@ -505,15 +658,27 @@ async function uploadObject(file, folderId, progress) {
                 const hash = await digest(await part.arrayBuffer());
                 let receipt = state.receipts[index];
                 if (!receipt || receipt.hash !== hash) {
-                    const result = await retryTransfer(() => storageRequest(base + 'part' + query, 'PUT', part, false,
-                        {'X-Upload-Part': String(index + 1)}));
+                    const result = await retryTransfer(() => {
+                        partLoaded[index] = 0;
+                        return storageUploadRequest(
+                            base + 'part' + query,
+                            'PUT',
+                            part,
+                            {'X-Upload-Part': String(index + 1)},
+                            (loaded, total) => {
+                                const scaled = total > 0 ? Math.min(part.size, Math.round((loaded / total) * part.size)) : Math.min(part.size, loaded);
+                                partLoaded[index] = scaled;
+                                onBytesProgress?.(sumLoaded(), '分片并行传输中');
+                            }
+                        );
+                    });
                     receipt = {hash, part: result};
                     state.receipts[index] = receipt;
                     remember();
                 }
                 parts[index] = receipt.part;
-                acknowledged += part.size;
-                progress('正在上传 ' + file.name + ' · ' + Math.floor(acknowledged / file.size * 100) + '%');
+                partLoaded[index] = part.size;
+                onBytesProgress?.(sumLoaded(), '分片并行传输中', true);
             } catch (error) {
                 failure ??= error;
             }
@@ -524,6 +689,7 @@ async function uploadObject(file, folderId, progress) {
         if (failure.status === 404 || failure.status === 410) forget();
         throw failure;
     }
+    onBytesProgress?.(file.size, '正在合并分片并写入目录…', true);
     const entry = await retryTransfer(() => storageRequest(base + 'complete' + query, 'POST', {parts}));
     forget();
     return entry;
@@ -531,20 +697,37 @@ async function uploadObject(file, folderId, progress) {
 
 const documentBatchBytes = 8 * 1024 * 1024;
 
-async function uploadDocuments(files, folderId) {
+async function uploadDocuments(files, folderId, onBatchBytes) {
     let pending = files.map(file => ({id:crypto.randomUUID(), file}));
     const entries = [];
     const failed = [];
+    const totalBatchBytes = files.reduce((s, f) => s + Math.max(0, f.size), 0);
+    let committedBytes = 0;
     // Keep item IDs stable even if the server committed a batch but its reply was lost.
     for (let attempt = 0; pending.length && attempt < 3; attempt++) {
+        const pendingBytes = pending.reduce((s, item) => s + Math.max(0, item.file.size), 0);
         const form = new FormData();
         form.append('folderId', folderId || '');
         for (const {id, file} of pending) form.append(id, file, file.name);
         try {
-            const result = await storageRequest('documents', 'POST', form, false);
+            const result = await storageUploadRequest(
+                'documents',
+                'POST',
+                form,
+                {},
+                (loaded, total) => {
+                    const ratio = total > 0 ? Math.min(1, loaded / total) : 0;
+                    const est = committedBytes + Math.round(ratio * pendingBytes);
+                    onBatchBytes?.(Math.min(totalBatchBytes, est), ratio >= 0.99 ? '正在写入云端目录…' : '正在传输');
+                }
+            );
             entries.push(...result.entries);
             const retryIds = new Set(result.failed);
+            for (const item of pending) {
+                if (!retryIds.has(item.id)) committedBytes += Math.max(0, item.file.size);
+            }
             pending = pending.filter(item => retryIds.has(item.id));
+            onBatchBytes?.(Math.min(totalBatchBytes, committedBytes), pending.length ? '正在重试未完成文件…' : '已完成', true);
         } catch (error) {
             if (attempt === 2 || (error.status && error.status < 500 && ![408,429].includes(error.status))) {
                 failed.push(...pending.map(({file}) => file.name + '（' + error.message + '）'));
@@ -559,36 +742,79 @@ async function uploadDocuments(files, folderId) {
 
 async function uploadToObjects(files, folderId, progress, onSaved) {
     const entries = [], failed = [];
+    const totalBytes = files.reduce((s, f) => s + Math.max(0, f.size), 0);
+    const meter = createProgressMeter('upload', totalBytes, files.length, progress);
     let cursor = 0;
+    let completedBytes = 0;
+    let doneFiles = 0;
     function saved(items) {
         entries.push(...items);
         if (items.length) onSaved?.(items);
     }
+    meter({
+        label: files.length === 1 ? '正在上传 ' + files[0].name : '正在上传 ' + files.length + ' 个文件',
+        phase: '准备传输',
+        loadedBytes: 0,
+        doneCount: 0,
+        force: true,
+    });
     while (cursor < files.length) {
         const file = files[cursor];
         if (!file.name.trim() || file.name.length > 255) {
             failed.push(file.name + '（文件名无效）');
+            completedBytes += Math.max(0, file.size);
+            doneFiles++;
             cursor++;
         } else if (file.size > documentBatchBytes) {
             cursor++;
-            try { saved([await uploadObject(file, folderId, progress)]); }
-            catch (error) { failed.push(file.name + '（' + error.message + '）'); }
+            const itemLabel = files.length === 1 ? '正在上传 ' + file.name : `正在上传 (${doneFiles + 1}/${files.length}) · ${file.name}`;
+            try {
+                const entryItem = await uploadObject(file, folderId, (bytes, phase, force = false) => {
+                    const totalLoaded = completedBytes + bytes;
+                    const pct = totalBytes > 0
+                        ? Math.min(phase.includes('合并') ? 99 : 99, Math.round((totalLoaded / totalBytes) * 100))
+                        : null;
+                    meter({label: itemLabel, phase, loadedBytes: totalLoaded, doneCount: doneFiles, percentOverride: pct, force});
+                });
+                saved([entryItem]);
+            } catch (error) {
+                failed.push(file.name + '（' + error.message + '）');
+            }
+            completedBytes += Math.max(0, file.size);
+            doneFiles++;
         } else {
             const batch = [];
-            let bytes = 0;
+            let batchBytes = 0;
             while (cursor < files.length && batch.length < 16) {
                 const next = files[cursor];
-                if (bytes + next.size > documentBatchBytes || !next.name.trim() || next.name.length > 255) break;
+                if (batchBytes + next.size > documentBatchBytes || !next.name.trim() || next.name.length > 255) break;
                 batch.push(next);
-                bytes += next.size;
+                batchBytes += next.size;
                 cursor++;
             }
-            progress('正在上传 ' + (batch.length === 1 ? file.name : batch.length + ' 个文件') + '…');
-            const result = await uploadDocuments(batch, folderId);
+            const batchLabel = batch.length === 1
+                ? '正在上传 ' + batch[0].name
+                : `正在上传 ${batch.length} 个文件（${doneFiles + 1}–${doneFiles + batch.length}/${files.length}）`;
+            const result = await uploadDocuments(batch, folderId, (bytes, phase, force = false) => {
+                const totalLoaded = completedBytes + bytes;
+                const pct = totalBytes > 0
+                    ? Math.min(99, Math.round((totalLoaded / totalBytes) * 100))
+                    : null;
+                meter({label: batchLabel, phase, loadedBytes: totalLoaded, doneCount: doneFiles, percentOverride: pct, force});
+            });
             saved(result.entries);
             failed.push(...result.failed);
+            completedBytes += batchBytes;
+            doneFiles += batch.length;
         }
-        progress('传输完成 ' + cursor + '/' + files.length);
+        meter({
+            label: doneFiles >= files.length ? '传输完成' : `已完成 ${doneFiles}/${files.length} 个文件`,
+            phase: doneFiles >= files.length ? '全部入库' : '',
+            loadedBytes: completedBytes,
+            doneCount: doneFiles,
+            percentOverride: doneFiles >= files.length ? 100 : (totalBytes > 0 ? Math.min(99, Math.round((completedBytes / totalBytes) * 100)) : null),
+            force: true,
+        });
     }
     return {saved:entries.length, entries, failed};
 }
@@ -596,30 +822,91 @@ async function uploadToObjects(files, folderId, progress, onSaved) {
 export async function uploadFiles(files, folderId, progress, onSaved) {
     const useObjects = authMode === 'worker' && (await findWorkerRoute()).health.objectStorage === true;
     if (useObjects) return uploadToObjects(files, folderId, progress, onSaved);
+    const totalBytes = files.reduce((s, f) => s + Math.max(0, f.size), 0);
+    const meter = createProgressMeter('upload', totalBytes, files.length, progress);
     const prepared = new Array(files.length);
+    const fileLoaded = new Float64Array(files.length);
+    const sumLoaded = () => {
+        let s = 0;
+        for (let i = 0; i < files.length; i++) s += fileLoaded[i];
+        return Math.min(totalBytes, s);
+    };
     const failed = [];
     let cursor = 0;
     let completed = 0;
+
+    meter({
+        label: files.length === 1 ? '正在上传 ' + files[0].name : '正在上传 ' + files.length + ' 个文件',
+        phase: '正在读取并传输',
+        loadedBytes: 0,
+        doneCount: 0,
+        force: true,
+    });
+
+    const route = authMode === 'worker' ? await findWorkerRoute() : null;
     async function prepareNext() {
         while (cursor < files.length) {
             const index = cursor++;
             const file = files[index];
             try {
                 if (file.size > limit) throw new Error('GitHub 通道单文件上限为 50 MiB。大文件请使用已启用 R2 的云端密码登录。');
-                const blob = await api(privateRepo, 'git/blobs', 'POST', {
+                const payload = JSON.stringify({
                     encoding: 'base64', content: toBase64(new Uint8Array(await file.arrayBuffer()))
                 });
+                const url = authMode === 'worker'
+                    ? route.origin + '/api/gh/' + privateRepo + '/git/blobs'
+                    : apiRoot + privateRepo + '/git/blobs';
+                const blob = await xhrJson(url, {
+                    method: 'POST',
+                    headers: {
+                        Authorization: 'Bearer ' + credential,
+                        Accept: 'application/vnd.github+json',
+                        'Content-Type': 'application/json',
+                    },
+                    body: payload,
+                    onUploadProgress: (loaded, total) => {
+                        const ratio = total > 0 ? Math.min(1, loaded / total) : 0;
+                        fileLoaded[index] = Math.round(ratio * file.size);
+                        const loadedAll = sumLoaded();
+                        const pct = totalBytes > 0 ? Math.min(95, Math.round((loadedAll / totalBytes) * 95)) : null;
+                        meter({
+                            label: files.length === 1 ? '正在上传 ' + file.name : `正在上传 (${completed + 1}/${files.length}) · ${file.name}`,
+                            phase: '正在传输',
+                            loadedBytes: loadedAll,
+                            doneCount: completed,
+                            percentOverride: pct,
+                        });
+                    },
+                });
+                fileLoaded[index] = file.size;
                 prepared[index] = {id: crypto.randomUUID(), name: file.name, date: new Date().toISOString(), size: file.size, folderId, sha: blob.sha, isPublic: false};
             } catch (error) {
+                fileLoaded[index] = file.size;
                 failed.push(file.name + '（' + error.message + '）');
             }
-            progress('传输完成 ' + (++completed) + '/' + files.length);
+            completed++;
+            const loadedAll = sumLoaded();
+            meter({
+                label: `已传输 ${completed}/${files.length} 个文件`,
+                phase: '正在处理',
+                loadedBytes: loadedAll,
+                doneCount: completed,
+                percentOverride: totalBytes > 0 ? Math.min(95, Math.round((loadedAll / totalBytes) * 95)) : null,
+                force: true,
+            });
         }
     }
     await Promise.all(Array.from({length: Math.min(files.length, 2)}, prepareNext));
     const entries = prepared.filter(Boolean);
     if (entries.length) {
-        progress('正在保存 ' + entries.length + ' 个文件到目录…');
+        meter({
+            label: '正在保存 ' + entries.length + ' 个文件到目录…',
+            phase: '提交索引',
+            loadedBytes: totalBytes,
+            doneCount: completed,
+            percentOverride: 98,
+            force: true,
+        });
         await change('Upload ' + entries.length + ' files', (catalog, changes) => {
             if (folderId) entry(catalog, 'folders', folderId);
             for (const item of entries) {
@@ -628,6 +915,7 @@ export async function uploadFiles(files, folderId, progress, onSaved) {
             }
         });
     }
+    meter({label: '上传完成', phase: '已保存', loadedBytes: totalBytes, doneCount: completed, percentOverride: 100, force: true});
     if (entries.length) onSaved?.(entries);
     return {saved: entries.length, entries, failed};
 }
@@ -660,6 +948,7 @@ export async function deleteItemsBatch(kind, items, onProgress) {
     const objectItems = kind === 'files' ? items.filter(item => item.storage === 'r2') : [];
     if (objectItems.length) {
         if (authMode !== 'worker') throw new Error('请使用云端密码登录后删除 R2 文件。');
+        onProgress?.(`正在删除 ${items.length} 项…`);
         const result = await storageRequest('delete', 'POST', {ids:objectItems.map(item=>item.id)});
         const others = items.filter(item => item.storage !== 'r2');
         if (!others.length) return result;
@@ -846,20 +1135,28 @@ export function previewKindFor(name) {
     return 'unsupported';
 }
 
-export async function fetchFileBlob(item, authenticated = true) {
+export async function fetchFileBlob(item, authenticated = true, onProgress = undefined) {
     let rawBlob;
     if (authenticated && item.storage === 'r2' && authMode === 'worker') {
         const response = await workerFetch('/api/storage/download/' + encodeURIComponent(item.id), {
             headers:{Authorization:'Bearer ' + credential}, cache:'no-store', referrerPolicy:'no-referrer',
         });
         if (!response.ok) throw new Error('无法读取文件，请刷新后重试。');
-        rawBlob = await response.blob();
+        rawBlob = await readResponseBlobWithProgress(response, item.size, item.name, onProgress);
     } else if (authenticated && item.storage === 'r2' && !item.isPublic) {
         throw new Error('请使用云端密码登录以读取私密 R2 文件。');
     } else if (authenticated && credential && item.sha) {
-        rawBlob = await api(privateRepo, 'git/blobs/' + item.sha, 'GET', undefined, true);
+        const path = privateRepo + '/git/blobs/' + item.sha;
+        const headers = {Authorization: 'Bearer ' + credential, Accept: 'application/vnd.github.raw+json'};
+        const init = {method: 'GET', headers, cache: 'no-store', referrerPolicy: 'no-referrer'};
+        const response = authMode === 'worker'
+            ? await workerFetch('/api/gh/' + path, init)
+            : await fetch(apiRoot + path, init);
+        if (!response.ok) throw new Error('读取文件失败（' + response.status + '）。');
+        rawBlob = await readResponseBlobWithProgress(response, item.size, item.name, onProgress);
     } else {
-        rawBlob = await (await publicResponse('files/' + encodeURIComponent(item.id))).blob();
+        const response = await publicResponse('files/' + encodeURIComponent(item.id));
+        rawBlob = await readResponseBlobWithProgress(response, item.size, item.name, onProgress);
     }
     const ext = (item.name && item.name.includes('.') ? item.name.split('.').pop() || '' : '').toLowerCase();
     const mime = MIME_BY_EXT[ext] || rawBlob.type || 'application/octet-stream';
@@ -870,31 +1167,35 @@ export function saveBlobLocally(blob, filename) {
     triggerBlobDownload(blob, filename);
 }
 
-export async function download(item, authenticated = true) {
-    if (item.isPublic || !authenticated) {
-        const link = document.createElement('a');
-        link.href = (await findWorkerRoute()).origin + '/api/public/files/' + encodeURIComponent(item.id);
-        link.rel = 'noreferrer';
-        link.click();
-        return;
+export async function download(item, authenticated = true, onProgress = undefined) {
+    const tooLargeForMemory = Number(item.size || 0) > STREAM_DOWNLOAD_LIMIT;
+    if (!onProgress || tooLargeForMemory) {
+        if (item.isPublic || !authenticated) {
+            const link = document.createElement('a');
+            link.href = (await findWorkerRoute()).origin + '/api/public/files/' + encodeURIComponent(item.id);
+            link.rel = 'noreferrer';
+            link.click();
+            return {nativeStream: true};
+        }
+        if (item.storage === 'r2') {
+            if (authMode !== 'worker') throw new Error('请使用云端密码登录以下载私密 R2 文件。');
+            const form = document.createElement('form');
+            form.method = 'POST';
+            form.action = (await findWorkerRoute()).origin + '/api/storage/download/' + encodeURIComponent(item.id);
+            const field = document.createElement('input');
+            field.type = 'hidden';
+            field.name = 'session';
+            field.value = credential;
+            form.append(field);
+            document.body.append(form);
+            form.submit();
+            form.remove();
+            return {nativeStream: true};
+        }
     }
-    if (item.storage === 'r2') {
-        if (authMode !== 'worker') throw new Error('请使用云端密码登录以下载私密 R2 文件。');
-        const form = document.createElement('form');
-        form.method = 'POST';
-        form.action = (await findWorkerRoute()).origin + '/api/storage/download/' + encodeURIComponent(item.id);
-        const field = document.createElement('input');
-        field.type = 'hidden';
-        field.name = 'session';
-        field.value = credential;
-        form.append(field);
-        document.body.append(form);
-        form.submit();
-        form.remove();
-        return;
-    }
-    const blob = await fetchFileBlob(item, authenticated);
+    const blob = await fetchFileBlob(item, authenticated, onProgress);
     triggerBlobDownload(blob, item.name);
+    return {nativeStream: false};
 }
 
 export async function downloadNote(item, authenticated = true) {
@@ -911,17 +1212,48 @@ export async function downloadNote(item, authenticated = true) {
 
 export async function downloadBatch(kind, items, authenticated = true, onProgress) {
     const failed = [];
+    const totalBytes = items.reduce((s, item) => s + Math.max(0, Number(item.size) || 0), 0);
+    const meter = createProgressMeter('download', totalBytes, items.length, onProgress);
+    let completedBytes = 0;
+
     for (let i = 0; i < items.length; i++) {
         const item = items[i];
-        onProgress?.(`正在下载 ${i + 1}/${items.length} · ${item.name}`);
+        const itemLabel = `正在下载 (${i + 1}/${items.length}) · ${item.name}`;
+        meter({
+            label: itemLabel,
+            phase: '正在请求文件',
+            loadedBytes: completedBytes,
+            doneCount: i,
+            force: true,
+        });
         try {
-            if (kind === 'notes') await downloadNote(item, authenticated);
-            else await download(item, authenticated);
+            if (kind === 'notes') {
+                await downloadNote(item, authenticated);
+            } else {
+                await download(item, authenticated, sub => {
+                    const loaded = completedBytes + Math.min(Math.max(0, item.size || 0), sub.loadedBytes || 0);
+                    meter({
+                        label: itemLabel,
+                        phase: sub.phase || '正在下载',
+                        loadedBytes: loaded,
+                        doneCount: i,
+                    });
+                });
+            }
         } catch (err) {
             failed.push(`${item.name}（${(err && err.message) || '下载失败'}）`);
         }
+        completedBytes += Math.max(0, Number(item.size) || 0);
+        meter({
+            label: i + 1 >= items.length ? '下载完成' : `已下载 ${i + 1}/${items.length}`,
+            phase: i + 1 >= items.length ? '全部完成' : '',
+            loadedBytes: completedBytes,
+            doneCount: i + 1,
+            percentOverride: i + 1 >= items.length ? 100 : (totalBytes > 0 ? Math.min(99, Math.round((completedBytes / totalBytes) * 100)) : Math.round(((i + 1) / items.length) * 100)),
+            force: true,
+        });
         if (i < items.length - 1) {
-            await new Promise(r => setTimeout(r, 320));
+            await new Promise(r => setTimeout(r, 260));
         }
     }
     return failed;

@@ -22,12 +22,37 @@ type UploadRecord = {
   size: number;
   status: "uploading" | "done" | "error";
   detail?: string;
+  percent?: number | null;
+  loadedBytes?: number;
+  speedBps?: number;
+  etaSeconds?: number;
+};
+
+type DropUploadProgress = {
+  loadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  speedBps?: number;
+  etaSeconds?: number;
+  phase?: string;
 };
 
 function sizeText(n: number) {
   if (n < 1024) return n + " B";
   const i = Math.min(4, Math.floor(Math.log(n) / Math.log(1024)));
   return (n / 1024 ** i).toFixed(i === 1 ? 0 : 1) + " " + ["B", "KB", "MB", "GB", "TB"][i];
+}
+
+function speedText(bps?: number) {
+  if (!bps || bps <= 0 || !Number.isFinite(bps)) return "";
+  return sizeText(bps) + "/s";
+}
+
+function etaText(sec?: number) {
+  if (sec === undefined || sec === null || sec <= 0 || !Number.isFinite(sec)) return "";
+  if (sec < 60) return `剩余约 ${sec} 秒`;
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return s > 0 ? `剩余约 ${m} 分 ${s} 秒` : `剩余约 ${m} 分钟`;
 }
 
 function formatExpiry(iso: string) {
@@ -95,13 +120,28 @@ export default function DropPage({token}: {token: string}) {
         continue;
       }
 
-      setRecords((prev) => [{id: recId, name: file.name, size: file.size, status: "uploading"}, ...prev]);
+      setRecords((prev) => [{id: recId, name: file.name, size: file.size, status: "uploading", percent: 0, loadedBytes: 0}, ...prev]);
       try {
-        const res = await uploadViaDrop(token, file, sender);
+        const res = await uploadViaDrop(token, file, sender, (p: DropUploadProgress) => {
+          setRecords((prev) =>
+            prev.map((r) =>
+              r.id === recId
+                ? {
+                    ...r,
+                    percent: p.percent,
+                    loadedBytes: p.loadedBytes,
+                    speedBps: p.speedBps,
+                    etaSeconds: p.etaSeconds,
+                    detail: p.phase === "finishing" ? "正在写入空间…" : undefined,
+                  }
+                : r
+            )
+          );
+        });
         currentCount = typeof res.uploadedCount === "number" ? res.uploadedCount : currentCount + 1;
         setMeta((curr) => (curr ? {...curr, uploadedCount: currentCount} : curr));
         setRecords((prev) =>
-          prev.map((r) => (r.id === recId ? {...r, name: res.name || r.name, status: "done", detail: "已安全送达"} : r))
+          prev.map((r) => (r.id === recId ? {...r, name: res.name || r.name, status: "done", percent: 100, loadedBytes: r.size, detail: "已安全送达"} : r))
         );
       } catch (err) {
         setRecords((prev) =>
@@ -221,23 +261,45 @@ export default function DropPage({token}: {token: string}) {
               {records.length > 0 && (
                 <div className="dropRecords">
                   <h3>本次提交记录</h3>
-                  {records.map((rec) => (
-                    <div className={"dropRecordRow status-" + rec.status} key={rec.id}>
-                      <div className="dropRecordInfo">
-                        <strong>{rec.name}</strong>
-                        <small>{sizeText(rec.size)}{rec.detail ? " · " + rec.detail : ""}</small>
-                      </div>
-                      <span className="dropRecordState">
-                        {rec.status === "uploading" ? (
-                          <RefreshCw size={15} className="spinIcon"/>
-                        ) : rec.status === "done" ? (
-                          <CheckCircle2 size={16}/>
-                        ) : (
-                          <AlertCircle size={16}/>
+                  {records.map((rec) => {
+                    const liveMeta = rec.status === "uploading"
+                      ? [
+                          rec.size > 0 ? `${sizeText(Math.min(rec.size, rec.loadedBytes || 0))} / ${sizeText(rec.size)}` : sizeText(rec.size),
+                          speedText(rec.speedBps),
+                          etaText(rec.etaSeconds),
+                          rec.detail,
+                        ].filter(Boolean).join(" · ")
+                      : sizeText(rec.size) + (rec.detail ? " · " + rec.detail : "");
+                    return (
+                      <div className={"dropRecordRow status-" + rec.status} key={rec.id}>
+                        <div className="dropRecordTop">
+                          <div className="dropRecordInfo">
+                            <strong>{rec.name}</strong>
+                            <small>{liveMeta}</small>
+                          </div>
+                          <span className="dropRecordState">
+                            {rec.status === "uploading" ? (
+                              <>
+                                <span className="dropRecordPct">{rec.percent ?? 0}%</span>
+                                <RefreshCw size={15} className="spinIcon"/>
+                              </>
+                            ) : rec.status === "done" ? (
+                              <CheckCircle2 size={16}/>
+                            ) : (
+                              <AlertCircle size={16}/>
+                            )}
+                          </span>
+                        </div>
+                        {rec.status === "uploading" && (
+                          <progress
+                            className={"transferBar dropRowBar" + (rec.percent === null ? " isIndeterminate" : "")}
+                            max={100}
+                            value={rec.percent === null ? undefined : (rec.percent ?? 0)}
+                          />
                         )}
-                      </span>
-                    </div>
-                  ))}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </>

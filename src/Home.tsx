@@ -41,6 +41,18 @@ type DropRecord={
   uploadedCount:number;
 };
 type PreviewKind="pdf"|"image"|"video"|"audio"|"text"|"unsupported";
+type TransferProgress={
+  direction:"upload"|"download"|"preview"|"task";
+  label:string;
+  phase?:string;
+  percent:number|null;
+  loadedBytes?:number;
+  totalBytes?:number;
+  speedBps?:number;
+  etaSeconds?:number;
+  doneCount?:number;
+  totalCount?:number;
+};
 type FilePreviewState={
   item:Entry;
   kind:PreviewKind;
@@ -50,6 +62,7 @@ type FilePreviewState={
   text?:string;
   truncated?:boolean;
   blob?:Blob;
+  transfer?:TransferProgress;
 };
 type Section="files"|"notes";
 type VisFilter="all"|"private"|"public";
@@ -63,6 +76,63 @@ const types=[
 const typeOf=(s:string)=>{const ext=s.includes(".")?s.split(".").pop()||"":"";return types.find(t=>t.ext.test(ext))!};
 const limitForPreview=64*1024*1024;
 const sizeText=(n:number)=>{if(n<1024)return n+" B";const i=Math.min(4,Math.floor(Math.log(n)/Math.log(1024)));return (n/1024**i).toFixed(i===1?0:1)+" "+["B","KB","MB","GB","TB"][i]};
+const speedText=(bps?:number)=>{if(!bps||bps<=0||!Number.isFinite(bps))return "";return sizeText(bps)+"/s"};
+const etaText=(sec?:number)=>{
+  if(sec===undefined||sec===null||sec<=0||!Number.isFinite(sec))return "";
+  if(sec<60)return `剩余约 ${sec} 秒`;
+  const m=Math.floor(sec/60),s=sec%60;
+  return s>0?`剩余约 ${m} 分 ${s} 秒`:`剩余约 ${m} 分钟`;
+};
+function toTransferProgress(v:TransferProgress|string|null|undefined,fallbackDir:TransferProgress["direction"]="task"):TransferProgress|null{
+  if(!v)return null;
+  if(typeof v==="string")return {direction:fallbackDir,label:v,percent:null};
+  return v;
+}
+function TransferBarCard({transfer,compact=false}:{transfer:TransferProgress,compact?:boolean}){
+  const indeterminate=transfer.percent===null||transfer.percent===undefined;
+  const pct=indeterminate?undefined:Math.max(0,Math.min(100,Math.round(transfer.percent!)));
+  const metaParts:string[]=[];
+  if(transfer.totalBytes&&transfer.totalBytes>0){
+    metaParts.push(`${sizeText(Math.min(transfer.totalBytes,transfer.loadedBytes||0))} / ${sizeText(transfer.totalBytes)}`);
+  }else if(transfer.loadedBytes&&transfer.loadedBytes>0){
+    metaParts.push(`已传输 ${sizeText(transfer.loadedBytes)}`);
+  }
+  const sp=speedText(transfer.speedBps);
+  if(sp)metaParts.push(sp);
+  const eta=etaText(transfer.etaSeconds);
+  if(eta)metaParts.push(eta);
+  if(transfer.totalCount&&transfer.totalCount>1){
+    metaParts.push(`${Math.min(transfer.totalCount,transfer.doneCount||0)}/${transfer.totalCount} 个文件`);
+  }
+  return (
+    <div role="status" aria-live="polite" className={"transferCard"+(compact?" isCompact":"")+(transfer.direction==="download"?" isDownload":"")}>
+      <div className="transferTop">
+        <div className="transferHeading">
+          <span className="transferIcon" aria-hidden="true">
+            {transfer.direction==="upload"?<CloudUpload size={17}/>
+              :transfer.direction==="download"||transfer.direction==="preview"?<Download size={17}/>
+              :<RefreshCw size={16} className="spinIcon"/>}
+          </span>
+          <strong className="transferLabel">{transfer.label}</strong>
+          {transfer.phase&&<span className="transferPhase">{transfer.phase}</span>}
+        </div>
+        <span className="transferPct">{indeterminate?"处理中…":`${pct}%`}</span>
+      </div>
+      <progress
+        className={"transferBar"+(indeterminate?" isIndeterminate":"")}
+        max={100}
+        value={pct}
+      />
+      {metaParts.length>0&&(
+        <div className="transferMeta">
+          {metaParts.map((part,i)=>(
+            <span key={i}>{part}</span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 const fmt=(s:string)=>new Date(s).toLocaleDateString("zh-CN",{year:"numeric",month:"2-digit",day:"2-digit"});
 function formatDropExpiry(iso:string){
   const diffMs=Date.parse(iso)-Date.now();
@@ -188,8 +258,9 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   const [section,setSection]=useState<Section>("files"),[files,setFiles]=useState<Entry[]>([]),[notes,setNotes]=useState<Entry[]>([]);
   const [category,setCat]=useState(""),[q,setQ]=useState(""),[sort,setSort]=useState("date"),[visFilter,setVisFilter]=useState<VisFilter>("all");
   const [busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[loadError,setLoadError]=useState("");
-  const [uploadProgress,setUploadProgress]=useState("");
-  const [progress,setProgress]=useState(""),[notice,setNotice]=useState(""),[drag,setDrag]=useState(false);
+  const [uploadTransfer,setUploadTransfer]=useState<TransferProgress|null>(null);
+  const [taskTransfer,setTaskTransfer]=useState<TransferProgress|null>(null),[notice,setNotice]=useState(""),[drag,setDrag]=useState(false);
+  const [downloadingId,setDownloadingId]=useState("");
   const [removeList,setRemoveList]=useState<Entry[]|null>(null),[note,setNote]=useState<Note|null>(null),[batchLinks,setBatchLinks]=useState<ShareLinkItem[]|null>(null),[preview,setPreview]=useState<FilePreviewState|null>(null);
   const [dropManagerOpen,setDropManagerOpen]=useState(false),[drops,setDrops]=useState<DropRecord[]>([]),[dropsLoading,setDropsLoading]=useState(false),[dropCreating,setDropCreating]=useState(false),[dropRevokingId,setDropRevokingId]=useState("");
   const [dropTitle,setDropTitle]=useState(""),[dropNote,setDropNote]=useState(""),[dropFolderId,setDropFolderId]=useState(""),[dropHours,setDropHours]=useState(72),[dropMaxFiles,setDropMaxFiles]=useState(0),[dropMaxMb,setDropMaxMb]=useState(25),[dropError,setDropError]=useState("");
@@ -378,9 +449,24 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
       setPreview({item,kind,loading:false});
       return;
     }
-    setPreview({item,kind,loading:true});
+    setPreview({
+      item,
+      kind,
+      loading:true,
+      transfer:{
+        direction:"preview",
+        label:"正在加载预览",
+        phase:"正在连接云端",
+        percent:item.size>0?0:null,
+        loadedBytes:0,
+        totalBytes:item.size||0,
+      },
+    });
     try{
-      const blob=await fetchFileBlob(item,ready);
+      const blob=await fetchFileBlob(item,ready,(p:TransferProgress)=>{
+        if(token!==previewSeq.current)return;
+        setPreview(curr=>curr&&curr.loading?{...curr,transfer:{...p,direction:"preview",label:"正在加载预览"}}:curr);
+      });
       if(token!==previewSeq.current)return;
       if(kind==="text"){
         const maxChars=400000;
@@ -610,9 +696,20 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   async function upload(all:File[]){
     if(!ready){onLogin();return;}
     if(lock.current||!all.length)return;
-    lock.current=true;setBusy(true);setUploadProgress("正在上传 "+all.length+" 个文件…");
+    lock.current=true;setBusy(true);
+    const totalBytes=all.reduce((s,f)=>s+Math.max(0,f.size),0);
+    setUploadTransfer({
+      direction:"upload",
+      label:all.length===1?"正在上传 "+all[0].name:`正在上传 ${all.length} 个文件`,
+      phase:"准备传输",
+      percent:totalBytes>0?0:null,
+      loadedBytes:0,
+      totalBytes,
+      doneCount:0,
+      totalCount:all.length,
+    });
     try{
-      const {saved,failed}=await uploadFiles(all,folderId,setUploadProgress,(entries:Entry[])=>{
+      const {saved,failed}=await uploadFiles(all,folderId,(p:TransferProgress|string)=>setUploadTransfer(toTransferProgress(p,"upload")),(entries:Entry[])=>{
         directoryRevision.current++;
         const addedIds=new Set(entries.map(item=>item.id));
         setFiles(current=>[...current.filter(item=>!addedIds.has(item.id)),...entries]);
@@ -621,7 +718,37 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     }catch(err){
       setNotice("保存文件目录失败："+(err as Error).message);
     }finally{
-      setUploadProgress("");setBusy(false);lock.current=false;
+      setUploadTransfer(null);setBusy(false);lock.current=false;
+    }
+  }
+
+  async function handleDownloadFile(item:Entry){
+    if(downloadingId||batchBusy)return;
+    setDownloadingId(item.id);
+    setTaskTransfer({
+      direction:"download",
+      label:"正在下载 "+item.name,
+      phase:"正在连接云端",
+      percent:item.size>0?0:null,
+      loadedBytes:0,
+      totalBytes:item.size||0,
+    });
+    try{
+      const res=await download(item,ready,(p:TransferProgress)=>setTaskTransfer({
+        ...p,
+        direction:"download",
+        label:"正在下载 "+item.name,
+      }));
+      if(res?.nativeStream){
+        setNotice(`已交由浏览器流式下载「${item.name}」`);
+      }else{
+        setNotice(`已下载「${item.name}」`);
+      }
+    }catch(err){
+      setNotice((err as Error).message||"下载失败");
+    }finally{
+      setTaskTransfer(null);
+      setDownloadingId("");
     }
   }
 
@@ -643,12 +770,12 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     setSaving(true);
     const targets=[...removeList];
     try{
-      const res=await deleteItemsBatch(section,targets,msg=>setProgress(msg));
+      const res=await deleteItemsBatch(section,targets,msg=>setTaskTransfer(toTransferProgress(msg,"task")));
       directoryRevision.current++;
       const removed=new Set(targets.map(item=>item.id));
       const update=section==="files"?setFiles:setNotes;
       update(current=>current.filter(item=>!removed.has(item.id)));
-      setProgress("");
+      setTaskTransfer(null);
       setRemoveList(null);
       setSelected(curr=>curr.filter(id=>!targets.some(t=>t.id===id)));
       const unit=section==="files"?"个文件":"篇笔记";
@@ -658,7 +785,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
           : `已删除 ${res.deleted} ${unit}`
       );
     }catch(err){
-      setProgress("");
+      setTaskTransfer(null);
       setNotice((err as Error).message);
       await reload(section);
     }finally{setSaving(false)}
@@ -782,13 +909,13 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
 
     setBatchBusy(true);
     try{
-      const res=await setVisibilityBatch(section,toChange,makePublic,m=>setProgress(m));
-      setProgress("");
+      const res=await setVisibilityBatch(section,toChange,makePublic,m=>setTaskTransfer(toTransferProgress(m,"task")));
+      setTaskTransfer(null);
       setSelected([]);
       setNotice(makePublic?`已批量将 ${res.changed} ${kindLabel}设为公开`:`已批量将 ${res.changed} ${kindLabel}改回私密`);
       await reload(section);
     }catch(err){
-      setProgress("");
+      setTaskTransfer(null);
       setNotice((err as Error).message);
     }finally{
       setBatchBusy(false);
@@ -796,19 +923,19 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   }
 
   async function handleBatchDownload(){
-    if(batchBusy||!selectedEntries.length)return;
+    if(batchBusy||downloadingId||!selectedEntries.length)return;
     setBatchBusy(true);
     try{
-      const failed=await downloadBatch(section,selectedEntries,ready,m=>setProgress(m));
-      setProgress("");
+      const failed=await downloadBatch(section,selectedEntries,ready,(p:TransferProgress|string)=>setTaskTransfer(toTransferProgress(p,"download")));
+      setTaskTransfer(null);
       const kindLabel=cloud?"个文件":"篇笔记";
       setNotice(
         failed.length
           ? `部分下载失败：${failed.join("、")}`
-          : `已开始下载 ${selectedEntries.length} ${kindLabel}`
+          : `已下载 ${selectedEntries.length} ${kindLabel}`
       );
     }catch(err){
-      setProgress("");
+      setTaskTransfer(null);
       setNotice((err as Error).message);
     }finally{
       setBatchBusy(false);
@@ -833,8 +960,8 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
 
     setBatchBusy(true);
     try{
-      const res=await setVisibilityBatch(section,selectedEntries,true,m=>setProgress(m));
-      setProgress("");
+      const res=await setVisibilityBatch(section,selectedEntries,true,m=>setTaskTransfer(toTransferProgress(m,"task")));
+      setTaskTransfer(null);
       await reload(section);
       if(res.links.length===1){
         await copyOrPromptLink(res.links[0].url,"公开链接");
@@ -843,7 +970,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
         setNotice(`已批量公开 ${res.changed} 项并汇总 ${res.links.length} 条链接`);
       }
     }catch(err){
-      setProgress("");
+      setTaskTransfer(null);
       setNotice((err as Error).message);
     }finally{
       setBatchBusy(false);
@@ -1208,7 +1335,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
               <button
                 type="button"
                 className="batchBtn"
-                disabled={anyBusy}
+                disabled={anyBusy||Boolean(downloadingId)}
                 onClick={handleBatchDownload}
               >
                 <Download size={14}/>下载{cloud?"":"（MD）"}
@@ -1268,7 +1395,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
           </div>
         )}
 
-        {uploadProgress&&<div role="status" className="uploading"><CloudUpload size={18}/> {uploadProgress}</div>}
+        {uploadTransfer&&<TransferBarCard transfer={uploadTransfer}/>}
         {!foldersOnly&&<div className={"panel"+(drag?" dragging":"")} aria-busy={!loaded&&!loadError}>
           <div className="tablehead">
             <span>{cloud?"文件名称":"笔记标题"}</span>
@@ -1277,7 +1404,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
             <span>更新时间</span>
             <span>操作</span>
           </div>
-          {progress&&<div role="status" className="uploading"><CloudUpload size={18}/> {progress}</div>}
+          {taskTransfer&&<TransferBarCard transfer={taskTransfer} compact/>}
           {loadError?(
             <div className="empty">
               <p>{loadError}</p>
@@ -1352,7 +1479,14 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
                   {cloud?(
                     <>
                       <button aria-label={"预览 "+x.name} title="在线预览" onClick={()=>openFilePreview(x)}><Eye size={16}/></button>
-                      <button aria-label={"下载 "+x.name} title="下载" onClick={()=>download(x,ready).catch(e=>setNotice(e.message))}><Download size={16}/></button>
+                      <button
+                        aria-label={"下载 "+x.name}
+                        title={downloadingId===x.id?"正在下载…":"下载"}
+                        disabled={Boolean(downloadingId)||batchBusy}
+                        onClick={()=>handleDownloadFile(x)}
+                      >
+                        {downloadingId===x.id?<RefreshCw size={15} className="spinIcon"/>:<Download size={16}/>}
+                      </button>
                     </>
                   ):(
                     <>
@@ -1626,10 +1760,29 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
           <>
             <div className={"previewBody kind-"+preview.kind}>
               {preview.loading?(
-                <div className="previewFallback">
+                <div className="previewFallback previewLoading">
                   <RefreshCw size={24} className="spinIcon"/>
-                  <strong>正在加载预览…</strong>
+                  <strong>
+                    正在加载预览
+                    {preview.transfer&&preview.transfer.percent!==null?` · ${preview.transfer.percent}%`:"…"}
+                  </strong>
                   <small>{preview.item.name}</small>
+                  {preview.transfer&&(
+                    <div className="previewProgressWrap">
+                      <progress
+                        className={"transferBar"+(preview.transfer.percent===null?" isIndeterminate":"")}
+                        max={100}
+                        value={preview.transfer.percent===null?undefined:preview.transfer.percent}
+                      />
+                      <div className="transferMeta previewProgressMeta">
+                        {preview.transfer.totalBytes&&preview.transfer.totalBytes>0&&(
+                          <span>{sizeText(Math.min(preview.transfer.totalBytes,preview.transfer.loadedBytes||0))} / {sizeText(preview.transfer.totalBytes)}</span>
+                        )}
+                        {speedText(preview.transfer.speedBps)&&<span>{speedText(preview.transfer.speedBps)}</span>}
+                        {etaText(preview.transfer.etaSeconds)&&<span>{etaText(preview.transfer.etaSeconds)}</span>}
+                      </div>
+                    </div>
+                  )}
                 </div>
               ):preview.error?(
                 <div className="previewFallback">
@@ -1662,6 +1815,11 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
                 </div>
               )}
             </div>
+            {downloadingId===preview.item.id&&taskTransfer&&(
+              <div className="previewDownloadBanner">
+                <TransferBarCard transfer={taskTransfer} compact/>
+              </div>
+            )}
             <div className="end previewFooter">
               {preview.url&&(
                 <a className="outline"
@@ -1682,12 +1840,14 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
               <button
                 type="button"
                 className="solid"
+                disabled={!preview.blob&&(Boolean(downloadingId)||batchBusy)}
                 onClick={()=>{
                   if(preview.blob)saveBlobLocally(preview.blob,preview.item.name);
-                  else download(preview.item,ready).catch(e=>setNotice(e.message));
+                  else handleDownloadFile(preview.item);
                 }}
               >
-                <Download size={15}/>下载原文件
+                {downloadingId===preview.item.id?<RefreshCw size={15} className="spinIcon"/>:<Download size={15}/>}
+                {downloadingId===preview.item.id?"正在下载…":"下载原文件"}
               </button>
             </div>
           </>
