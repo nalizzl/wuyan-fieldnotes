@@ -399,11 +399,11 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     }
   }
 
-  const openNote=useCallback(async(id:string,publicPath?:string)=>{
+  const openNote=useCallback(async(id:string)=>{
     try{
       const n=ready
         ? await request<Note>("notes/"+id)
-        : await readPublicNote(id,publicPath);
+        : await readPublicNote(id);
       setEditing(false);
       setBatchLinks(null);
       setRemoveList(null);
@@ -457,7 +457,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     const targetId=routeNoteId;
     setRouteNoteId("");
     const found=notes.find(n=>n.id===targetId);
-    if(found)openNote(found.id,found.publicPath);
+    if(found)openNote(found.id);
     else if(ready)openNote(targetId);
     else setNotice("该笔记不存在或未设为公开，登录后可查看私密笔记。");
   },[routeNoteId,loaded,section,notes,ready,openNote]);
@@ -648,7 +648,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
       const unit=section==="files"?"个文件":"篇笔记";
       setNotice(
         res.unpublished>0
-          ? `已删除 ${res.deleted} ${unit}，并同步移除 ${res.unpublished} 项公开副本`
+          ? `已删除 ${res.deleted} ${unit}，并撤回 ${res.unpublished} 项公开访问`
           : `已删除 ${res.deleted} ${unit}`
       );
     }catch(err){
@@ -663,7 +663,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     const makePublic=!item.isPublic;
     const kindLabel=section==="files"?"文件":"笔记";
     const msg=makePublic
-      ? `将${kindLabel}「${item.name}」设为公开？未登录访客也能在网站上看到并访问它（公开仓库的 Git 提交历史可能保留旧记录）。`
+      ? `将${kindLabel}「${item.name}」设为公开？未登录访客也能在网站上看到并访问它。`
       : `将${kindLabel}「${item.name}」改回私密？未登录访客将无法再在网站上看到它。`;
     if(!confirm(msg))return;
 
@@ -689,7 +689,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     }
     if(!ready){onLogin();return;}
     if(togglingId||batchBusy)return;
-    if(!confirm(`「${item.name}」当前为私密，是否将其设为公开并复制公开链接？（公开仓库历史可能保留已发布的版本）`))return;
+    if(!confirm(`「${item.name}」当前为私密，是否将其设为公开并复制公开链接？`))return;
     setTogglingId(item.id);
     try{
       const link=await setVisibility(section,item,true);
@@ -769,7 +769,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
       return;
     }
     const msg=makePublic
-      ? `将选中的 ${toChange.length} ${kindLabel}批量设为公开？未登录访客将可在网站浏览与访问（公开仓库历史可能保留旧记录）。`
+      ? `将选中的 ${toChange.length} ${kindLabel}批量设为公开？未登录访客将可在网站浏览与访问。`
       : `将选中的 ${toChange.length} ${kindLabel}批量改回私密？未登录访客将无法再看到这些项目。`;
     if(!confirm(msg))return;
 
@@ -822,7 +822,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     }
     if(!ready){onLogin();return;}
     const kindLabel=cloud?"项文件":"篇笔记";
-    if(!confirm(`所选 ${selectedEntries.length} 项中有 ${privateItems.length} ${kindLabel}当前为私密，是否先批量设为公开并汇总全部公开链接？（公开仓库历史可能保留已发布的版本）`))return;
+    if(!confirm(`所选 ${selectedEntries.length} 项中有 ${privateItems.length} ${kindLabel}当前为私密，是否先批量设为公开并汇总全部公开链接？`))return;
 
     setBatchBusy(true);
     try{
@@ -905,7 +905,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   const usedPct=Math.min(100,Math.max(0,Number(((totalUsedBytes/STORAGE_QUOTA_BYTES)*100).toFixed(2))));
   const quotaTip=ready
     ? `按 GitHub 单仓库 1 GB 推荐容量估算：当前文件 ${sizeText(filesBytes)}、笔记 ${sizeText(notesBytes)}，Git 仓库实际占用 ${sizeText(repoDiskBytes)}，预计剩余 ${sizeText(remainingBytes)}（单文件上限 50 MB）`
-    : `按 GitHub Pages 1 GB 容量上限估算：当前已公开文件与笔记共 ${sizeText(catalogUsedBytes)}，剩余约 ${sizeText(remainingBytes)}`;
+    : `当前已公开文件与笔记共 ${sizeText(catalogUsedBytes)}`;
   const storagePill=(
     <span className="smallstat" title={quotaTip}>
       <HardDrive size={15}/>
@@ -1340,7 +1340,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
                     {cloud?(
                       <button title={"点击在线预览 "+x.name} onClick={()=>openFilePreview(x)}>{x.name}</button>
                     ):(
-                      <button onClick={()=>openNote(x.id,x.publicPath)}>{x.name}</button>
+                      <button onClick={()=>openNote(x.id)}>{x.name}</button>
                     )}
                     {globalSearch&&x.folderId&&<small>{activeFolders.find(f=>f.id===x.folderId)?.name}</small>}
                   </div>
@@ -1375,7 +1375,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
                     </>
                   ):(
                     <>
-                      <button title="阅读" aria-label={"阅读 "+x.name} onClick={()=>openNote(x.id,x.publicPath)}><BookOpen size={16}/></button>
+                      <button title="阅读" aria-label={"阅读 "+x.name} onClick={()=>openNote(x.id)}><BookOpen size={16}/></button>
                       <button title="下载笔记（Markdown）" aria-label={"下载 "+x.name} onClick={()=>downloadNote(x,ready).catch(e=>setNotice(e.message))}><Download size={15}/></button>
                     </>
                   )}
@@ -1713,12 +1713,12 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
         ):removeList?(
           <>
             {removeList.length===1?(
-              <p>删除「{removeList[0].name}」后将无法恢复{removeList[0].isPublic?"，同时会移除对应的公开副本":""}。</p>
+              <p>删除「{removeList[0].name}」后将无法恢复{removeList[0].isPublic?"，分享链接也将失效":""}。</p>
             ):(
               <>
                 <p>
                   即将永久删除所选的 <b>{removeList.length}</b> {unitLabel}
-                  {removeList.some(x=>x.isPublic)?`，其中 ${removeList.filter(x=>x.isPublic).length} 项已公开的副本也会同步移除`:""}
+                  {removeList.some(x=>x.isPublic)?`，其中 ${removeList.filter(x=>x.isPublic).length} 项的分享链接也将失效`:""}
                   ，此操作无法恢复。
                 </p>
                 <ul className="removePreview">

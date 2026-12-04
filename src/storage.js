@@ -49,10 +49,6 @@ function isLocalHost() {
     return typeof location !== 'undefined' && ['localhost', '127.0.0.1'].includes(location.hostname);
 }
 
-function safeName(name) {
-    return encodeURIComponent(name.replace(/[^\p{L}\p{N}._ -]/gu, '_').slice(0, 90) || 'file');
-}
-
 function safeDownloadFilename(name, fallbackExt) {
     const clean = (name || 'untitled').replace(/[\\/:*?"<>|]/g, '_').trim() || 'untitled';
     if (!fallbackExt) return clean;
@@ -78,8 +74,7 @@ export function getPublicUrl(kind, item) {
             : 'https://' + owner + '.github.io/' + siteRepo + '/';
         return base + '#note/' + item.id;
     }
-    const path = item.publicPath || ('docs/public/files/' + item.id + '/' + safeName(item.name));
-    return new URL(relativeFromDocs(path), isLocalHost() ? 'https://' + owner + '.github.io/' + siteRepo + '/' : location.href).href;
+    return workerOrigins[0] + '/api/public/files/' + encodeURIComponent(item.id);
 }
 
 async function fetchAuth(url, init) {
@@ -100,6 +95,7 @@ async function api(repo, route, method = 'GET', payload, raw = false) {
     if (!credential) throw new Error('请先登录私人仓库。');
     const headers = {Authorization: 'Bearer ' + credential, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json'};
     if (payload) headers['Content-Type'] = 'application/json';
+    if (authMode === 'worker' && repo === siteRepo && method !== 'GET') headers['X-Vault-Client'] = 'covers-v1';
     const path = repo + (route ? '/' + route : '');
     const init = {method, headers, body: payload && JSON.stringify(payload), cache: 'no-store', referrerPolicy: 'no-referrer'};
     const response = authMode === 'worker'
@@ -339,17 +335,6 @@ async function pathExistsInRepo(repo, path, ref) {
     }
 }
 
-function prunePublicFoldersFor(publicCatalog, kind, allFolders) {
-    const folderKey = folderKeyFor(kind);
-    const usedFolderIds = new Set(publicCatalog[kind].map(item => item.folderId).filter(Boolean));
-    const folderLookup = new Map((allFolders || publicCatalog[folderKey] || []).map(f => [f.id, f]));
-    publicCatalog[folderKey] = Array.from(usedFolderIds)
-        .map(id => folderLookup.get(id))
-        .filter(Boolean)
-        .map(f => ({id: f.id, name: f.name}))
-        .sort((a, b) => a.name.localeCompare(b.name, 'zh'));
-}
-
 async function fetchPublicJson(repoPath) {
     const localUrl = relativeFromDocs(repoPath) + '?t=' + Date.now();
     const remoteUrl = rawRoot + encodeRepoPath(repoPath) + '?t=' + Date.now();
@@ -368,24 +353,19 @@ async function fetchPublicJson(repoPath) {
     throw lastErr || new Error('无法读取公开内容。');
 }
 
+async function publicResponse(path) {
+    const response = await workerFetch('/api/public/' + path, {cache: 'no-store', referrerPolicy: 'no-referrer'});
+    if (response.status === 404) throw new Error('此内容已转为私密或已删除。');
+    if (!response.ok) throw new Error('暂时无法读取公开内容，请稍后重试。');
+    return response;
+}
+
 export async function readPublicCatalog() {
-    try {
-        const data = await fetchPublicJson(publicIndexPath);
-        const covers = data?.covers && typeof data.covers === 'object' ? data.covers : {};
-        return {
-            files: Array.isArray(data?.files) ? data.files.map(f => ({...f, folderId: f.folderId || '', isPublic: true})) : [],
-            notes: Array.isArray(data?.notes) ? data.notes.map(n => ({...n, folderId: n.folderId || '', isPublic: true})) : [],
-            folders: Array.isArray(data?.folders) ? data.folders : [],
-            noteFolders: Array.isArray(data?.noteFolders) ? data.noteFolders : [],
-            covers: {
-                files: covers.files || null,
-                notes: covers.notes || null,
-            },
-        };
-    } catch (error) {
-        if (error?.status === 404) return {files: [], notes: [], folders: [], noteFolders: [], covers: {files: null, notes: null}};
-        throw error;
-    }
+    const [catalog, coverIndex] = await Promise.all([
+        publicResponse('catalog').then(response => response.json()),
+        fetchPublicJson(publicIndexPath).catch(() => ({})),
+    ]);
+    return {...catalog, covers: coverIndex.covers || {}};
 }
 
 export async function readOwnerCoverCatalog() {
@@ -446,9 +426,8 @@ export async function clearCloudCover(slot) {
     });
 }
 
-export async function readPublicNote(id, publicPath) {
-    const path = publicPath || ('docs/public/notes/' + id + '.json');
-    return await fetchPublicJson(path);
+export async function readPublicNote(id) {
+    return (await publicResponse('notes/' + encodeURIComponent(id))).json();
 }
 
 export const STORAGE_QUOTA_BYTES = 1024 * 1024 * 1024; // 1 GiB GitHub recommended repo & Pages limit
@@ -511,169 +490,23 @@ export async function uploadFiles(files, folderId, progress) {
     return {saved: entries.length, entries, failed};
 }
 
-async function removeManyFromPublicSite(kind, itemsToRemove, allFolders) {
-    if (!itemsToRemove.length) return;
-    const removeIds = new Set(itemsToRemove.map(x => x.id));
-    await changeRepo(
-        siteRepo,
-        publicIndexPath,
-        itemsToRemove.length === 1 ? 'Unpublish ' + kind : 'Unpublish ' + itemsToRemove.length + ' ' + kind,
-        async (publicCatalog, changes, revision) => {
-            const pathSet = new Set();
-            for (const item of itemsToRemove) {
-                const existing = publicCatalog[kind].find(x => x.id === item.id);
-                const targetPath = existing?.publicPath || item.publicPath || (kind === 'notes' ? 'docs/public/notes/' + item.id + '.json' : '');
-                if (targetPath) pathSet.add(targetPath);
-            }
-            publicCatalog[kind] = publicCatalog[kind].filter(x => !removeIds.has(x.id));
-            for (const targetPath of pathSet) {
-                if (await pathExistsInRepo(siteRepo, targetPath, revision)) {
-                    changes.push({path: targetPath, mode: '100644', type: 'blob', sha: null});
-                }
-            }
-            prunePublicFoldersFor(publicCatalog, kind, allFolders);
-        }
-    );
-}
-
 export async function setVisibilityBatch(kind, items, makePublic, onProgress) {
-    const uniqueIds = Array.from(new Set(items.map(x => x.id)));
-    if (!uniqueIds.length) return {changed: 0, links: []};
-
-    const {catalog: privCatalog} = await snapshot();
-    const targets = uniqueIds
-        .map(id => privCatalog[kind].find(x => x.id === id))
-        .filter(Boolean);
-    if (!targets.length) throw new Error('所选项目已不存在，请刷新。');
-
-    const folderKey = folderKeyFor(kind);
-    const toChange = targets.filter(t => Boolean(t.isPublic) !== makePublic);
-
-    if (makePublic) {
-        if (toChange.length) {
-            const prepared = [];
-            if (kind === 'files') {
-                for (let i = 0; i < toChange.length; i++) {
-                    const current = toChange[i];
-                    onProgress?.(`正在同步公开文件 ${i + 1}/${toChange.length} · ${current.name}`);
-                    const blobBytes = new Uint8Array(await (await api(privateRepo, 'git/blobs/' + current.sha, 'GET', undefined, true)).arrayBuffer());
-                    const siteBlob = await api(siteRepo, 'git/blobs', 'POST', {encoding: 'base64', content: toBase64(blobBytes)});
-                    const nextPath = 'docs/public/files/' + current.id + '/' + safeName(current.name);
-                    prepared.push({current, nextPath, siteBlobSha: siteBlob.sha});
-                }
-                onProgress?.('正在写入公开目录索引…');
-                await changeRepo(
-                    siteRepo,
-                    publicIndexPath,
-                    prepared.length === 1 ? 'Publish file: ' + prepared[0].current.name : 'Publish ' + prepared.length + ' files',
-                    async (publicCatalog, changes, revision) => {
-                        const changedIds = new Set(prepared.map(p => p.current.id));
-                        for (const {current, nextPath, siteBlobSha} of prepared) {
-                            const prev = publicCatalog.files.find(x => x.id === current.id);
-                            if (prev?.publicPath && prev.publicPath !== nextPath && await pathExistsInRepo(siteRepo, prev.publicPath, revision)) {
-                                changes.push({path: prev.publicPath, mode: '100644', type: 'blob', sha: null});
-                            }
-                            changes.push({path: nextPath, mode: '100644', type: 'blob', sha: siteBlobSha});
-                        }
-                        const newEntries = prepared.map(({current, nextPath}) => ({
-                            id: current.id,
-                            name: current.name,
-                            size: current.size,
-                            date: current.date,
-                            folderId: current.folderId || '',
-                            isPublic: true,
-                            publicPath: nextPath,
-                        }));
-                        publicCatalog.files = [...publicCatalog.files.filter(x => !changedIds.has(x.id)), ...newEntries];
-                        prunePublicFoldersFor(publicCatalog, 'files', privCatalog.folders);
-                    }
-                );
-            } else {
-                onProgress?.(`正在发布 ${toChange.length} 篇公开笔记…`);
-                for (const current of toChange) {
-                    const nextPath = 'docs/public/notes/' + current.id + '.json';
-                    prepared.push({
-                        current,
-                        nextPath,
-                        content: JSON.stringify({
-                            id: current.id,
-                            name: current.name,
-                            text: current.text || '',
-                            size: current.size,
-                            date: current.date,
-                            folderId: current.folderId || '',
-                            isPublic: true,
-                        }),
-                    });
-                }
-                await changeRepo(
-                    siteRepo,
-                    publicIndexPath,
-                    prepared.length === 1 ? 'Publish note: ' + prepared[0].current.name : 'Publish ' + prepared.length + ' notes',
-                    (publicCatalog, changes) => {
-                        const changedIds = new Set(prepared.map(p => p.current.id));
-                        for (const {nextPath, content} of prepared) {
-                            changes.push({path: nextPath, mode: '100644', type: 'blob', content});
-                        }
-                        const newEntries = prepared.map(({current, nextPath}) => ({
-                            id: current.id,
-                            name: current.name,
-                            size: current.size,
-                            date: current.date,
-                            folderId: current.folderId || '',
-                            isPublic: true,
-                            publicPath: nextPath,
-                        }));
-                        publicCatalog.notes = [...publicCatalog.notes.filter(x => !changedIds.has(x.id)), ...newEntries];
-                        prunePublicFoldersFor(publicCatalog, 'notes', privCatalog.noteFolders);
-                    }
-                );
-            }
-
-            const pathById = new Map(prepared.map(p => [p.current.id, p.nextPath]));
-            await change(
-                prepared.length === 1 ? 'Mark ' + kind + ' public' : 'Mark ' + prepared.length + ' ' + kind + ' public',
-                catalog => {
-                    for (const [id, nextPath] of pathById.entries()) {
-                        const target = catalog[kind].find(x => x.id === id);
-                        if (target) {
-                            target.isPublic = true;
-                            target.publicPath = nextPath;
-                        }
-                    }
-                }
-            );
-            for (const t of targets) {
-                if (pathById.has(t.id)) {
-                    t.isPublic = true;
-                    t.publicPath = pathById.get(t.id);
-                }
-            }
+    if (!['files', 'notes'].includes(kind)) throw new Error('项目类型无效。');
+    const ids = new Set(items.map(item => item.id));
+    if (!ids.size) return {changed: 0, links: []};
+    onProgress?.(makePublic ? '正在开放访问…' : '正在撤回公开访问…');
+    const result = await changeCatalog(privateRepo, 'vault.json', 'Update visibility', catalog => {
+        const targets = catalog[kind].filter(item => ids.has(item.id));
+        if (targets.length !== ids.size) throw new Error('所选项目已发生变化，请刷新后重试。');
+        const changing = targets.filter(item => Boolean(item.isPublic) !== makePublic);
+        for (const item of changing) {
+            item.isPublic = makePublic;
+            delete item.publicPath;
         }
-        return {
-            changed: toChange.length,
-            links: targets.map(t => ({id: t.id, name: t.name, url: getPublicUrl(kind, t)})),
-        };
-    } else {
-        if (toChange.length) {
-            onProgress?.(`正在移除 ${toChange.length} 项公开副本…`);
-            await removeManyFromPublicSite(kind, toChange, privCatalog[folderKey]);
-            const privateIds = new Set(toChange.map(t => t.id));
-            await change(
-                toChange.length === 1 ? 'Mark ' + kind + ' private' : 'Mark ' + toChange.length + ' ' + kind + ' private',
-                catalog => {
-                    for (const id of privateIds) {
-                        const target = catalog[kind].find(x => x.id === id);
-                        if (target) {
-                            target.isPublic = false;
-                            delete target.publicPath;
-                        }
-                    }
-                }
-            );
-        }
-        return {changed: toChange.length, links: []};
-    }
+        return {changed: changing.length, links: makePublic
+            ? targets.map(item => ({id: item.id, name: item.name, url: getPublicUrl(kind, item)})) : []};
+    });
+    return result;
 }
 
 export async function setVisibility(kind, item, makePublic) {
@@ -685,10 +518,7 @@ export async function deleteItemsBatch(kind, items, onProgress) {
     const uniqueIds = Array.from(new Set(items.map(x => x.id)));
     if (!uniqueIds.length) return {deleted: 0, unpublished: 0};
     const idSet = new Set(uniqueIds);
-    const folderKey = folderKeyFor(kind);
-
-    let removedPublic = [];
-    let remainingFolders = [];
+    let unpublished = 0;
     let deletedCount = 0;
 
     onProgress?.(`正在删除 ${uniqueIds.length} 项…`);
@@ -697,8 +527,7 @@ export async function deleteItemsBatch(kind, items, onProgress) {
         const existing = catalog[kind].filter(item => idSet.has(item.id));
         if (!existing.length) throw new Error('所选项目已不存在，请刷新。');
         deletedCount = existing.length;
-        removedPublic = existing.filter(item => item.isPublic);
-        remainingFolders = catalog[folderKey];
+        unpublished = existing.filter(item => item.isPublic).length;
         catalog[kind] = catalog[kind].filter(item => !idSet.has(item.id));
         return existing;
     }
@@ -721,11 +550,7 @@ export async function deleteItemsBatch(kind, items, onProgress) {
         await changeCatalog(privateRepo, 'vault.json', message, removeEntries);
     }
 
-    if (removedPublic.length) {
-        onProgress?.(`正在同步清理 ${removedPublic.length} 项公开副本…`);
-        await removeManyFromPublicSite(kind, removedPublic, remainingFolders);
-    }
-    return {deleted: deletedCount, unpublished: removedPublic.length};
+    return {deleted: deletedCount, unpublished};
 }
 
 export async function removeFolder(kind, id) {
@@ -739,19 +564,6 @@ export async function removeFolder(kind, id) {
         return members;
     }
 
-    // Finish the public copy first so the owner can retry while the folder is still visible.
-    await changeRepo(siteRepo, publicIndexPath, 'Remove public folder', async (catalog, changes, revision) => {
-        const members = moveToRoot(catalog);
-        if (members === unchangedCatalog) return unchangedCatalog;
-        if (kind === 'notes') {
-            for (const note of members) {
-                const path = note.publicPath || ('docs/public/notes/' + note.id + '.json');
-                const file = await api(siteRepo, 'contents/' + encodeRepoPath(path) + '?ref=' + revision, 'GET', undefined, true);
-                const body = JSON.parse(await file.text());
-                changes.push({path, mode: '100644', type: 'blob', content: JSON.stringify({...body, folderId: ''})});
-            }
-        }
-    });
     await changeCatalog(privateRepo, 'vault.json', 'Remove folder', moveToRoot);
 }
 
@@ -760,23 +572,13 @@ export async function moveItemsBatch(kind, ids, targetFolderId) {
     if (!selected.size) return [];
     const folder = targetFolderId || '';
     const folderKey = folderKeyFor(kind);
-    const state = await changeCatalog(privateRepo, 'vault.json', 'Move ' + kind, catalog => {
+    return changeCatalog(privateRepo, 'vault.json', 'Move ' + kind, catalog => {
         if (folder) entry(catalog, folderKey, folder);
         const moving = catalog[kind].filter(item => selected.has(item.id));
         if (moving.length !== selected.size) throw new Error('部分项目已被删除，请刷新后重试。');
         for (const item of moving) item.folderId = folder;
-        return {moving, folders: catalog[folderKey]};
+        return moving;
     });
-    const publicIds = new Set(state.moving.filter(item => item.isPublic).map(item => item.id));
-    if (publicIds.size) {
-        await changeCatalog(siteRepo, publicIndexPath, 'Sync moved public ' + kind, catalog => {
-            for (const item of catalog[kind]) {
-                if (publicIds.has(item.id)) item.folderId = folder;
-            }
-            prunePublicFoldersFor(catalog, kind, state.folders);
-        });
-    }
-    return state.moving;
 }
 
 export async function request(path, opts = {}) {
@@ -800,9 +602,7 @@ export async function request(path, opts = {}) {
         return;
     }
 
-    let syncTask = null;
-    const result = await changeCatalog(privateRepo, 'vault.json', 'Update ' + kind, catalog => {
-        syncTask = null;
+    return changeCatalog(privateRepo, 'vault.json', 'Update ' + kind, catalog => {
         const name = data.name.trim();
         if (!name) throw new Error('请输入名称。');
         if ((kind === 'folders' || kind === 'noteFolders') && catalog[kind].some(x => x.name.toLowerCase() === name.toLowerCase())) {
@@ -818,45 +618,8 @@ export async function request(path, opts = {}) {
             Object.assign(item, {text: data.text, size: new Blob([data.text]).size});
         }
         if (!id) catalog[kind].push(item);
-        if (kind === 'notes' && item.isPublic) {
-            syncTask = {type: 'updateNote', item: {...item}, noteFolders: [...catalog.noteFolders]};
-        }
         return item;
     });
-
-    if (syncTask && syncTask.type === 'updateNote') {
-        const n = syncTask.item;
-        const nextPath = n.publicPath || ('docs/public/notes/' + n.id + '.json');
-        await changeRepo(siteRepo, publicIndexPath, 'Update public note: ' + n.name, (publicCatalog, changes) => {
-            changes.push({
-                path: nextPath,
-                mode: '100644',
-                type: 'blob',
-                content: JSON.stringify({
-                    id: n.id,
-                    name: n.name,
-                    text: n.text || '',
-                    size: n.size,
-                    date: n.date,
-                    folderId: n.folderId || '',
-                    isPublic: true,
-                }),
-            });
-            const pubEntry = {
-                id: n.id,
-                name: n.name,
-                size: n.size,
-                date: n.date,
-                folderId: n.folderId || '',
-                isPublic: true,
-                publicPath: nextPath,
-            };
-            publicCatalog.notes = [...publicCatalog.notes.filter(x => x.id !== n.id), pubEntry];
-            prunePublicFoldersFor(publicCatalog, 'notes', syncTask.noteFolders);
-        });
-    }
-
-    return result;
 }
 
 function triggerBlobDownload(blob, filename) {
@@ -937,24 +700,7 @@ export async function fetchFileBlob(item, authenticated = true) {
     if (authenticated && credential && item.sha) {
         rawBlob = await api(privateRepo, 'git/blobs/' + item.sha, 'GET', undefined, true);
     } else {
-        const repoPath = item.publicPath || ('docs/public/files/' + item.id + '/' + safeName(item.name));
-        const localUrl = relativeFromDocs(repoPath);
-        const remoteUrl = rawRoot + encodeRepoPath(repoPath);
-        const candidates = isLocalHost() ? [localUrl] : [localUrl, remoteUrl];
-        let lastErr;
-        for (const url of candidates) {
-            try {
-                const res = await fetch(url, {cache: 'no-store', referrerPolicy: 'no-referrer'});
-                if (res.ok) {
-                    rawBlob = await res.blob();
-                    break;
-                }
-                lastErr = new Error('读取公开文件失败（' + res.status + '）。');
-            } catch (err) {
-                lastErr = err;
-            }
-        }
-        if (!rawBlob) throw lastErr || new Error('无法读取此公开文件。');
+        rawBlob = await (await publicResponse('files/' + encodeURIComponent(item.id))).blob();
     }
     const ext = (item.name && item.name.includes('.') ? item.name.split('.').pop() || '' : '').toLowerCase();
     const mime = MIME_BY_EXT[ext] || rawBlob.type || 'application/octet-stream';
@@ -975,7 +721,7 @@ export async function downloadNote(item, authenticated = true) {
     if (typeof full.text !== 'string') {
         full = authenticated && credential
             ? await request('notes/' + item.id)
-            : await readPublicNote(item.id, item.publicPath);
+            : await readPublicNote(item.id);
     }
     const content = `# ${full.name}\n\n${full.text || ''}\n`;
     const blob = new Blob([content], {type: 'text/markdown;charset=utf-8'});
@@ -1001,7 +747,7 @@ export async function downloadBatch(kind, items, authenticated = true, onProgres
 }
 
 export async function share(kind, item) {
-    if (item.isPublic && item.publicPath) {
+    if (item.isPublic) {
         return getPublicUrl(kind, item);
     }
     return await setVisibility(kind, item, true);

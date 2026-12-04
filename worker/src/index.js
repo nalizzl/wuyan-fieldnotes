@@ -24,7 +24,7 @@ function corsHeaders(request, env) {
   if (origin && allowed.includes(origin)) {
     headers.set("Access-Control-Allow-Origin", origin);
     headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-    headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, X-File-Name, X-Sender-Name");
+    headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, X-Vault-Client, X-File-Name, X-Sender-Name");
     headers.set("Access-Control-Max-Age", "86400");
   }
   return headers;
@@ -108,7 +108,7 @@ function toBase64(bytes) {
   return parts.join("");
 }
 
-async function githubApi(env, repo, route, method = "GET", payload, raw = false) {
+async function githubResponse(env, repo, route, method = "GET", payload, raw = false) {
   const owner = env.GITHUB_OWNER || "nalizzl";
   const headers = {
     Authorization: "Bearer " + env.GITHUB_PAT,
@@ -119,6 +119,7 @@ async function githubApi(env, repo, route, method = "GET", payload, raw = false)
   const res = await fetch(`https://api.github.com/repos/${owner}/${repo}${route ? "/" + route : ""}`, {
     method,
     headers,
+    cache: "no-store",
     body: payload !== undefined ? JSON.stringify(payload) : undefined,
   });
   if (!res.ok) {
@@ -126,8 +127,51 @@ async function githubApi(env, repo, route, method = "GET", payload, raw = false)
     err.status = res.status;
     throw err;
   }
+  return res;
+}
+
+async function githubApi(env, repo, route, method = "GET", payload, raw = false) {
+  const res = await githubResponse(env, repo, route, method, payload, raw);
   if (raw) return res.arrayBuffer();
   return res.status === 204 ? null : res.json();
+}
+
+function publicMetadata({ id, name, date, size, folderId }) {
+  return { id, name, date, size, folderId: folderId || "", isPublic: true };
+}
+
+async function publicAccess(request, env, path) {
+  const missing = () => jsonResponse(request, env, { error: "此内容不可访问。" }, 404);
+  const match = /^\/api\/public\/(files|notes)\/([a-zA-Z0-9_-]+)$/.exec(path);
+  if (request.method !== "GET" || (!match && path !== "/api/public/catalog")) return missing();
+  const repo = env.PRIVATE_REPO || "wuyan-vault-data";
+  // Pin the latest revision before evaluating visibility. Never use a cached public index.
+  const head = await githubApi(env, repo, "git/ref/heads/main");
+  const raw = await githubResponse(env, repo, "contents/vault.json?ref=" + head.object.sha, "GET", undefined, true)
+    .catch(error => { if (error.status !== 404) throw error; return null; });
+  const catalog = raw ? await raw.json() : {};
+  if (!match) {
+    const list = {};
+    for (const [kind, folderKey] of [["files", "folders"], ["notes", "noteFolders"]]) {
+      list[kind] = (catalog[kind] || []).filter(item => item.isPublic === true).map(publicMetadata);
+      const used = new Set(list[kind].map(item => item.folderId).filter(Boolean));
+      list[folderKey] = (catalog[folderKey] || []).filter(folder => used.has(folder.id))
+        .map(({ id, name }) => ({ id, name }));
+    }
+    return jsonResponse(request, env, list);
+  }
+  const [, kind, id] = match;
+  const item = (catalog[kind] || []).find(entry => entry.id === id && entry.isPublic === true);
+  if (!item) return missing();
+  if (kind === "notes") return jsonResponse(request, env, { ...publicMetadata(item), text: item.text || "" });
+  if (!/^[0-9a-f]{40}$/.test(item.sha || "")) return missing();
+  const blob = await githubResponse(env, repo, "git/blobs/" + item.sha, "GET", undefined, true);
+  const headers = corsHeaders(request, env);
+  headers.set("Content-Type", "application/octet-stream");
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
+  headers.set("Content-Disposition", "attachment; filename*=UTF-8''" + encodeURIComponent(item.name).replace(/['()*]/g, c => "%" + c.charCodeAt(0).toString(16)));
+  return new Response(blob.body, { headers });
 }
 
 async function uploadDropFileToPrivateVault(env, fileBytes, filename, folderId) {
@@ -243,6 +287,8 @@ export default {
         });
       }
 
+      if (path.startsWith("/api/public/")) return await publicAccess(request, env, path);
+
       // 2. Owner cross-device single-password login
       if (path === "/api/auth/login" && request.method === "POST") {
         if (!env.GITHUB_PAT || !env.LOGIN_PASSWORD) {
@@ -317,6 +363,10 @@ export default {
           return jsonResponse(request, env, { error: "禁止访问目标仓库。" }, 403);
         }
 
+        if (repo === env.SITE_REPO && !["GET", "HEAD"].includes(request.method) &&
+            request.headers.get("X-Vault-Client") !== "covers-v1") {
+          return jsonResponse(request, env, { error: "请刷新网站以使用新版分享功能。" }, 409);
+        }
         const owner = env.GITHUB_OWNER || "nalizzl";
         const ghUrl = `https://api.github.com/repos/${owner}/${repo}${route ? "/" + route : ""}${url.search}`;
         const fwdHeaders = new Headers({
