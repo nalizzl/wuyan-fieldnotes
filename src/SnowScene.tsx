@@ -1,209 +1,249 @@
 "use client";
-import {useEffect, useRef} from "react";
+import {memo, useEffect, useRef} from "react";
+
+type SpriteKey = "dotW" | "dotS" | "bokehW" | "crystalW" | "crystalS";
 
 type Flake = {
   x: number;
   y: number;
-  r: number;
+  size: number;
   vy: number;
   vx: number;
   swayAmp: number;
   swayFreq: number;
   phase: number;
   alpha: number;
-  kind: "dot" | "bokeh" | "crystal";
+  sprite: SpriteKey;
   spin: number;
   spinSpeed: number;
-  tint: string;
-  sunlit: boolean;
+  rotates: boolean;
 };
 
 function rand(min: number, max: number) {
   return min + Math.random() * (max - min);
 }
 
-function makeFlake(w: number, h: number, layer: "back" | "front", randomY: boolean): Flake {
-  const roll = Math.random();
-  const sunlit = Math.random() > 0.78; // ~22% catch warm winter sunlight like diamond dust
-  if (layer === "front") {
-    const isBokeh = roll > 0.74;
-    const isCrystal = !isBokeh && roll > 0.30;
-    return {
-      x: rand(0, w),
-      y: randomY ? rand(0, h) : rand(-40, -6),
-      r: isBokeh ? rand(5.4, 8.8) : isCrystal ? rand(4.4, 6.8) : rand(2.2, 3.8),
-      vy: isBokeh ? rand(0.42, 0.80) : rand(0.40, 0.88),
-      vx: rand(-0.14, 0.22),
-      swayAmp: rand(0.24, 0.56),
-      swayFreq: rand(0.00048, 0.00095),
-      phase: rand(0, Math.PI * 2),
-      alpha: isBokeh ? rand(0.42, 0.64) : isCrystal ? rand(0.84, 0.98) : rand(0.84, 0.98),
-      kind: isBokeh ? "bokeh" : isCrystal ? "crystal" : "dot",
-      spin: rand(0, Math.PI * 2),
-      spinSpeed: rand(-0.005, 0.005),
-      tint: sunlit ? "255, 246, 222" : "255, 255, 255",
-      sunlit,
-    };
-  }
+/**
+ * Pre-renders all snowflake shapes (with baked soft halo / glow) ONCE onto tiny
+ * offscreen canvases so the 60fps loop only executes fast GPU-blitted drawImage()
+ * calls — zero shadowBlur, zero createRadialGradient, zero vector stroke per frame.
+ */
+function buildSprites(): Record<SpriteKey, HTMLCanvasElement> {
+  const makeDot = (tint: string, shadow: string) => {
+    const c = document.createElement("canvas");
+    c.width = 24;
+    c.height = 24;
+    const g = c.getContext("2d");
+    if (g) {
+      g.shadowColor = shadow;
+      g.shadowBlur = 3.5;
+      g.shadowOffsetY = 0.7;
+      const grad = g.createRadialGradient(12, 12, 0, 12, 12, 7.5);
+      grad.addColorStop(0, `rgba(${tint}, 1)`);
+      grad.addColorStop(0.58, `rgba(${tint}, 0.68)`);
+      grad.addColorStop(1, `rgba(${tint}, 0)`);
+      g.fillStyle = grad;
+      g.beginPath();
+      g.arc(12, 12, 7.5, 0, Math.PI * 2);
+      g.fill();
+    }
+    return c;
+  };
 
-  const isBokeh = roll > 0.84;
-  const isCrystal = !isBokeh && roll > 0.58;
+  const makeBokeh = () => {
+    const c = document.createElement("canvas");
+    c.width = 40;
+    c.height = 40;
+    const g = c.getContext("2d");
+    if (g) {
+      const grad = g.createRadialGradient(20, 20, 0, 20, 20, 18);
+      grad.addColorStop(0, "rgba(255, 255, 255, 0.92)");
+      grad.addColorStop(0.52, "rgba(255, 252, 246, 0.42)");
+      grad.addColorStop(1, "rgba(255, 255, 255, 0)");
+      g.fillStyle = grad;
+      g.beginPath();
+      g.arc(20, 20, 18, 0, Math.PI * 2);
+      g.fill();
+    }
+    return c;
+  };
+
+  const makeCrystal = (tint: string, shadow: string) => {
+    const c = document.createElement("canvas");
+    c.width = 48;
+    c.height = 48;
+    const g = c.getContext("2d");
+    if (g) {
+      g.translate(24, 24);
+      g.shadowColor = shadow;
+      g.shadowBlur = 4.5;
+      g.shadowOffsetY = 0.8;
+      g.strokeStyle = `rgba(${tint}, 0.98)`;
+      g.lineWidth = 2.1;
+      g.lineCap = "round";
+      const arm = 16;
+      const branchPos = arm * 0.56;
+      const branchLen = arm * 0.36;
+      for (let i = 0; i < 6; i++) {
+        g.rotate(Math.PI / 3);
+        g.beginPath();
+        g.moveTo(0, 0);
+        g.lineTo(0, -arm);
+        g.moveTo(0, -branchPos);
+        g.lineTo(-branchLen * 0.72, -(branchPos + branchLen * 0.65));
+        g.moveTo(0, -branchPos);
+        g.lineTo(branchLen * 0.72, -(branchPos + branchLen * 0.65));
+        g.stroke();
+      }
+      g.fillStyle = "rgba(255, 255, 255, 1)";
+      g.beginPath();
+      g.arc(0, 0, 2.2, 0, Math.PI * 2);
+      g.fill();
+    }
+    return c;
+  };
+
   return {
-    x: rand(0, w),
-    y: randomY ? rand(0, h) : rand(-36, -4),
-    r: isBokeh ? rand(4.8, 8.2) : isCrystal ? rand(3.2, 5.4) : rand(1.5, 3.0),
-    vy: isBokeh ? rand(0.22, 0.48) : rand(0.26, 0.74),
-    vx: rand(-0.12, 0.18),
-    swayAmp: rand(0.18, 0.46),
-    swayFreq: rand(0.00042, 0.00090),
-    phase: rand(0, Math.PI * 2),
-    alpha: isBokeh ? rand(0.40, 0.62) : isCrystal ? rand(0.76, 0.96) : rand(0.76, 0.96),
-    kind: isBokeh ? "bokeh" : isCrystal ? "crystal" : "dot",
-    spin: rand(0, Math.PI * 2),
-    spinSpeed: rand(-0.004, 0.004),
-    tint: sunlit ? "255, 245, 220" : "255, 255, 255",
-    sunlit,
+    dotW: makeDot("255, 255, 255", "rgba(46, 108, 158, 0.30)"),
+    dotS: makeDot("255, 246, 222", "rgba(222, 156, 66, 0.34)"),
+    bokehW: makeBokeh(),
+    crystalW: makeCrystal("255, 255, 255", "rgba(46, 108, 158, 0.34)"),
+    crystalS: makeCrystal("255, 246, 222", "rgba(218, 152, 64, 0.38)"),
   };
 }
 
-function drawCrystal(ctx: CanvasRenderingContext2D, f: Flake) {
-  ctx.save();
-  ctx.translate(f.x, f.y);
-  ctx.rotate(f.spin);
-  // Crisp sky-blue or warm-gold micro-shadow so sunlit white snowflakes sparkle cleanly
-  ctx.shadowColor = f.sunlit ? "rgba(218, 152, 64, 0.34)" : "rgba(46, 108, 158, 0.28)";
-  ctx.shadowBlur = Math.max(3.2, f.r * 0.85);
-  ctx.shadowOffsetY = 0.8;
+function makeFlake(w: number, h: number, randomY: boolean): Flake {
+  const roll = Math.random();
+  const sunlit = Math.random() > 0.76;
 
-  ctx.strokeStyle = `rgba(${f.tint}, ${f.alpha})`;
-  ctx.lineWidth = Math.max(1.1, f.r * 0.22);
-  ctx.lineCap = "round";
-  const arm = f.r;
-  const branchPos = arm * 0.55;
-  const branchLen = arm * 0.36;
-  for (let i = 0; i < 6; i++) {
-    ctx.rotate(Math.PI / 3);
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(0, -arm);
-    ctx.moveTo(0, -branchPos);
-    ctx.lineTo(-branchLen * 0.72, -(branchPos + branchLen * 0.65));
-    ctx.moveTo(0, -branchPos);
-    ctx.lineTo(branchLen * 0.72, -(branchPos + branchLen * 0.65));
-    ctx.stroke();
+  if (roll > 0.86) {
+    // Soft foreground bokeh puff
+    return {
+      x: rand(0, w),
+      y: randomY ? rand(0, h) : rand(-32, -8),
+      size: rand(14, 22),
+      vy: rand(0.32, 0.66),
+      vx: rand(-0.10, 0.16),
+      swayAmp: rand(0.18, 0.44),
+      swayFreq: rand(0.00042, 0.00086),
+      phase: rand(0, Math.PI * 2),
+      alpha: rand(0.30, 0.50),
+      sprite: "bokehW",
+      spin: 0,
+      spinSpeed: 0,
+      rotates: false,
+    };
   }
-  ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(1, f.alpha + 0.06)})`;
-  ctx.beginPath();
-  ctx.arc(0, 0, Math.max(0.8, f.r * 0.22), 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
+
+  if (roll > 0.56) {
+    // Crisp rotating 6-pointed frost crystal
+    return {
+      x: rand(0, w),
+      y: randomY ? rand(0, h) : rand(-30, -6),
+      size: rand(11, 18),
+      vy: rand(0.34, 0.80),
+      vx: rand(-0.12, 0.20),
+      swayAmp: rand(0.20, 0.48),
+      swayFreq: rand(0.00046, 0.00094),
+      phase: rand(0, Math.PI * 2),
+      alpha: rand(0.68, 0.94),
+      sprite: sunlit ? "crystalS" : "crystalW",
+      spin: rand(0, Math.PI * 2),
+      spinSpeed: rand(-0.005, 0.005),
+      rotates: true,
+    };
+  }
+
+  // Delicate far & mid snow dust
+  return {
+    x: rand(0, w),
+    y: randomY ? rand(0, h) : rand(-24, -4),
+    size: rand(5.5, 11.5),
+    vy: rand(0.24, 0.70),
+    vx: rand(-0.10, 0.16),
+    swayAmp: rand(0.14, 0.40),
+    swayFreq: rand(0.00040, 0.00088),
+    phase: rand(0, Math.PI * 2),
+    alpha: rand(0.55, 0.92),
+    sprite: sunlit ? "dotS" : "dotW",
+    spin: 0,
+    spinSpeed: 0,
+    rotates: false,
+  };
 }
 
-function drawFlake(ctx: CanvasRenderingContext2D, f: Flake) {
-  if (f.kind === "crystal") {
-    drawCrystal(ctx, f);
-    return;
-  }
-  if (f.kind === "bokeh") {
-    const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r);
-    grad.addColorStop(0, `rgba(${f.tint}, ${f.alpha})`);
-    grad.addColorStop(0.58, `rgba(${f.tint}, ${f.alpha * 0.45})`);
-    grad.addColorStop(1, `rgba(${f.tint}, 0)`);
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-    ctx.fill();
-    return;
-  }
-  ctx.save();
-  ctx.shadowColor = f.sunlit ? "rgba(224, 158, 68, 0.30)" : "rgba(46, 108, 158, 0.24)";
-  ctx.shadowBlur = 3.2;
-  ctx.shadowOffsetY = 0.7;
-  const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 1.42);
-  grad.addColorStop(0, `rgba(${f.tint}, ${f.alpha})`);
-  grad.addColorStop(0.64, `rgba(${f.tint}, ${f.alpha * 0.60})`);
-  grad.addColorStop(1, `rgba(${f.tint}, 0)`);
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.arc(f.x, f.y, f.r * 1.42, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-}
-
-export default function SnowScene({enabled = true}: {enabled?: boolean}) {
-  const backRef = useRef<HTMLCanvasElement>(null);
-  const frontRef = useRef<HTMLCanvasElement>(null);
+function SnowSceneInner({enabled = true}: {enabled?: boolean}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
-    const backCanvas = backRef.current;
-    const frontCanvas = frontRef.current;
-    if (!backCanvas || !frontCanvas) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
 
-    const backCtx = backCanvas.getContext("2d");
-    const frontCtx = frontCanvas.getContext("2d");
-    if (!backCtx || !frontCtx) return;
-
+    const sprites = buildSprites();
     const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+
     let width = window.innerWidth;
     let height = window.innerHeight;
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
-    let backFlakes: Flake[] = [];
-    let frontFlakes: Flake[] = [];
+    let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    let flakes: Flake[] = [];
     let pointerWind = 0;
     let targetWind = 0;
     let rafId = 0;
     let lastTime = performance.now();
+    let resizeTimer = 0;
 
     const setup = () => {
       width = window.innerWidth;
       height = window.innerHeight;
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      canvas.width = Math.max(1, Math.floor(width * dpr));
+      canvas.height = Math.max(1, Math.floor(height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      for (const c of [backCanvas, frontCanvas]) {
-        c.width = Math.max(1, Math.floor(width * dpr));
-        c.height = Math.max(1, Math.floor(height * dpr));
-      }
-      backCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      frontCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      const compact = width < 720;
-      const backCount = compact ? 56 : 108;
-      const frontCount = compact ? 13 : 24;
-      backFlakes = Array.from({length: backCount}, () => makeFlake(width, height, "back", true));
-      frontFlakes = Array.from({length: frontCount}, () => makeFlake(width, height, "front", true));
+      const count = width < 720 ? 32 : 62;
+      flakes = Array.from({length: count}, () => makeFlake(width, height, true));
     };
 
     const renderFrame = (dt: number, now: number, animate: boolean) => {
-      backCtx.clearRect(0, 0, width, height);
-      frontCtx.clearRect(0, 0, width, height);
+      ctx.clearRect(0, 0, width, height);
 
       if (animate) {
         pointerWind += (targetWind - pointerWind) * 0.035;
       }
-      const gust = animate ? Math.sin(now * 0.00022) * 0.22 + pointerWind : 0;
+      const gust = animate ? Math.sin(now * 0.00022) * 0.20 + pointerWind : 0;
 
-      const stepList = (ctx: CanvasRenderingContext2D, list: Flake[], layer: "back" | "front") => {
-        for (let i = 0; i < list.length; i++) {
-          const f = list[i];
-          if (animate) {
-            const sway = Math.sin(now * f.swayFreq + f.phase) * f.swayAmp;
-            f.x += (f.vx + sway + gust * (layer === "front" ? 1.15 : 0.72)) * dt;
-            f.y += f.vy * dt;
-            f.spin += f.spinSpeed * dt;
+      for (let i = 0; i < flakes.length; i++) {
+        const f = flakes[i];
+        if (animate) {
+          const sway = Math.sin(now * f.swayFreq + f.phase) * f.swayAmp;
+          f.x += (f.vx + sway + gust) * dt;
+          f.y += f.vy * dt;
+          if (f.rotates) f.spin += f.spinSpeed * dt;
 
-            if (f.y > height + 16) {
-              list[i] = makeFlake(width, height, layer, false);
-              continue;
-            }
-            if (f.x < -20) f.x = width + 18;
-            else if (f.x > width + 20) f.x = -18;
+          if (f.y > height + 18) {
+            flakes[i] = makeFlake(width, height, false);
+            continue;
           }
-          drawFlake(ctx, f);
+          if (f.x < -22) f.x = width + 20;
+          else if (f.x > width + 22) f.x = -20;
         }
-      };
 
-      stepList(backCtx, backFlakes, "back");
-      stepList(frontCtx, frontFlakes, "front");
+        const img = sprites[f.sprite];
+        const half = f.size * 0.5;
+        ctx.globalAlpha = f.alpha;
+        if (f.rotates) {
+          ctx.save();
+          ctx.translate(f.x, f.y);
+          ctx.rotate(f.spin);
+          ctx.drawImage(img, -half, -half, f.size, f.size);
+          ctx.restore();
+        } else {
+          ctx.drawImage(img, f.x - half, f.y - half, f.size, f.size);
+        }
+      }
+      ctx.globalAlpha = 1;
     };
 
     setup();
@@ -211,21 +251,27 @@ export default function SnowScene({enabled = true}: {enabled?: boolean}) {
     if (!enabled || reducedMotion) {
       renderFrame(0, performance.now(), false);
       const onResizeStatic = () => {
-        setup();
-        renderFrame(0, performance.now(), false);
+        window.clearTimeout(resizeTimer);
+        resizeTimer = window.setTimeout(() => {
+          setup();
+          renderFrame(0, performance.now(), false);
+        }, 120);
       };
-      window.addEventListener("resize", onResizeStatic);
-      return () => window.removeEventListener("resize", onResizeStatic);
+      window.addEventListener("resize", onResizeStatic, {passive: true});
+      return () => {
+        window.clearTimeout(resizeTimer);
+        window.removeEventListener("resize", onResizeStatic);
+      };
     }
 
     const onPointerMove = (e: PointerEvent) => {
       if (!width) return;
-      const normalized = (e.clientX / width - 0.5) * 2;
-      targetWind = normalized * 0.30;
+      targetWind = (e.clientX / width - 0.5) * 0.52;
     };
 
     const onResize = () => {
-      setup();
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(setup, 120);
     };
 
     const loop = (now: number) => {
@@ -236,26 +282,24 @@ export default function SnowScene({enabled = true}: {enabled?: boolean}) {
       }
       const rawDt = (now - lastTime) / 16.6667;
       lastTime = now;
-      const dt = Math.min(Math.max(rawDt, 0.2), 2.6);
+      const dt = Math.min(Math.max(rawDt, 0.2), 2.5);
       renderFrame(dt, now, true);
       rafId = requestAnimationFrame(loop);
     };
 
     window.addEventListener("pointermove", onPointerMove, {passive: true});
-    window.addEventListener("resize", onResize);
+    window.addEventListener("resize", onResize, {passive: true});
     rafId = requestAnimationFrame(loop);
 
     return () => {
       cancelAnimationFrame(rafId);
+      window.clearTimeout(resizeTimer);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("resize", onResize);
     };
   }, [enabled]);
 
-  return (
-    <>
-      <canvas ref={backRef} className="snowCanvas snowBack" aria-hidden="true"/>
-      <canvas ref={frontRef} className="snowCanvas snowFront" aria-hidden="true"/>
-    </>
-  );
+  return <canvas ref={canvasRef} className="snowCanvas" aria-hidden="true"/>;
 }
+
+export default memo(SnowSceneInner);
