@@ -12,7 +12,7 @@ import SnowScene from "./SnowScene";
 
 import {FolderDialog,type FolderAction,type Folder} from "../components/folder-dialog";
 import {
-  request, readVaultData, readPublicCatalog, readPublicNote, STORAGE_QUOTA_BYTES,
+  request, readVaultData, readPublicCatalog, readPublicNote,
   uploadFiles, download, downloadNote, downloadBatch, fetchFileBlob, previewKindFor, saveBlobLocally,
   setVisibility, setVisibilityBatch, deleteItemsBatch, moveItemsBatch, removeFolder, getPublicUrl,
   resolvePublicAssetUrls, readOwnerCoverCatalog, saveCloudCover, updateCloudCoverMeta, clearCloudCover,
@@ -23,7 +23,7 @@ import {
   type HeroCover, type CoverFit, type CoverPos
 } from "./cover";
 
-type Entry={folderId?:string,id:string,name:string,size:number,date:string,sha?:string,isPublic?:boolean,publicPath?:string};
+type Entry={folderId?:string,id:string,name:string,size:number,date:string,sha?:string,storage?:string,isPublic?:boolean,publicPath?:string};
 type Note={id?:string,name:string,text:string,folderId?:string,isPublic?:boolean,publicPath?:string};
 type ShareLinkItem={id:string,name:string,url:string};
 type DropRecord={
@@ -61,6 +61,7 @@ const types=[
   {name:"其他文件",short:"OTHERS",icon:Package,color:"wisteria",ext:/.*/}
 ];
 const typeOf=(s:string)=>{const ext=s.includes(".")?s.split(".").pop()||"":"";return types.find(t=>t.ext.test(ext))!};
+const limitForPreview=64*1024*1024;
 const sizeText=(n:number)=>{if(n<1024)return n+" B";const i=Math.min(4,Math.floor(Math.log(n)/Math.log(1024)));return (n/1024**i).toFixed(i===1?0:1)+" "+["B","KB","MB","GB","TB"][i]};
 const fmt=(s:string)=>new Date(s).toLocaleDateString("zh-CN",{year:"numeric",month:"2-digit",day:"2-digit"});
 function formatDropExpiry(iso:string){
@@ -195,6 +196,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   const [editing,setEditing]=useState(false),[saving,setSaving]=useState(false),[batchBusy,setBatchBusy]=useState(false),[togglingId,setTogglingId]=useState("");
   const picker=useRef<HTMLInputElement>(null),coverPicker=useRef<HTMLInputElement>(null),list=useRef<HTMLElement>(null),lock=useRef(false),seq=useRef(0),modal=useRef<HTMLDialogElement>(null);
   const [folders,setFolders]=useState<Folder[]>([]),[noteFolders,setNoteFolders]=useState<Folder[]>([]),[folderId,setFolderId]=useState(""),[selected,setSelected]=useState<string[]>([]),[folderAction,setFolderAction]=useState<FolderAction|null>(null);
+  const [objectStorage,setObjectStorage]=useState(false);
   const [repoDiskBytes,setRepoDiskBytes]=useState(0);
   const [covers,setCovers]=useState<Record<Section,HeroCover|null>>({files:null,notes:null}),[coverDrag,setCoverDrag]=useState(false),[coverBusy,setCoverBusy]=useState(false);
   const [sortOpen,setSortOpen]=useState(false);
@@ -367,6 +369,10 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     setRemoveList(null);
     setBatchLinks(null);
     setDropManagerOpen(false);
+    if(item.size>limitForPreview){
+      setPreview({item,kind:"unsupported",loading:false});
+      return;
+    }
     if(kind==="unsupported"){
       setPreview({item,kind,loading:false});
       return;
@@ -429,7 +435,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
         setFolders(pub.folders.sort((a:Folder,b:Folder)=>a.name.localeCompare(b.name,"zh")));
         setNoteFolders(pub.noteFolders.sort((a:Folder,b:Folder)=>a.name.localeCompare(b.name,"zh")));
         if(canSyncCover())syncCoversFromPublic(pub.covers);
-        setRepoDiskBytes(0);
+        setObjectStorage(false);setRepoDiskBytes(0);
         setLoaded(true);
         return;
       }
@@ -447,7 +453,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
       setFolders(vault.folders.sort((a:Folder,b:Folder)=>a.name.localeCompare(b.name,"zh")));
       setNoteFolders(vault.noteFolders.sort((a:Folder,b:Folder)=>a.name.localeCompare(b.name,"zh")));
       if(ownerCovers&&canSyncCover())syncCoversFromPublic(ownerCovers);
-      setRepoDiskBytes(vault.repoDiskBytes);
+      setObjectStorage(vault.objectStorage);setRepoDiskBytes(vault.repoDiskBytes);
       setLoaded(true);
     }catch(err){if(token===seq.current)setLoadError((err as Error).message)}
   },[ready,syncCoversFromPublic]);
@@ -654,6 +660,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     }catch(err){
       setProgress("");
       setNotice((err as Error).message);
+      await reload(section);
     }finally{setSaving(false)}
   }
 
@@ -900,19 +907,16 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   const filesBytes=files.reduce((s,f)=>s+f.size,0);
   const notesBytes=notes.reduce((s,n)=>s+n.size,0);
   const catalogUsedBytes=filesBytes+notesBytes;
-  const totalUsedBytes=ready?Math.max(catalogUsedBytes,repoDiskBytes):catalogUsedBytes;
-  const remainingBytes=Math.max(0,STORAGE_QUOTA_BYTES-totalUsedBytes);
-  const usedPct=Math.min(100,Math.max(0,Number(((totalUsedBytes/STORAGE_QUOTA_BYTES)*100).toFixed(2))));
+  const r2Bytes=files.filter(f=>f.storage==="r2").reduce((sum,f)=>sum+f.size,0);
+  const totalUsedBytes=catalogUsedBytes;
   const quotaTip=ready
-    ? `按 GitHub 单仓库 1 GB 推荐容量估算：当前文件 ${sizeText(filesBytes)}、笔记 ${sizeText(notesBytes)}，Git 仓库实际占用 ${sizeText(repoDiskBytes)}，预计剩余 ${sizeText(remainingBytes)}（单文件上限 50 MB）`
-    : `当前已公开文件与笔记共 ${sizeText(catalogUsedBytes)}`;
+    ? `当前文件和笔记 ${sizeText(totalUsedBytes)}，其中 R2 文件 ${sizeText(r2Bytes)}。Git 仓库含历史记录占用 ${sizeText(repoDiskBytes)}。`
+    : `当前公开文件与笔记共 ${sizeText(totalUsedBytes)}。`;
   const storagePill=(
     <span className="smallstat" title={quotaTip}>
       <HardDrive size={15}/>
       <span>{loaded?`${sizeText(totalUsedBytes)} ${ready?"已使用":"已公开"}`:"—"}</span>
-      <i className="statSep" aria-hidden="true">·</i>
-      <span className="statRemain">{loaded?`剩余 ${sizeText(remainingBytes)}`:"剩余 —"}</span>
-      <progress className={"quotaBar"+(usedPct>=85?" warn":"")} max={100} value={loaded?Math.max(usedPct,totalUsedBytes>0?2:0):0} aria-label="空间占用比例"/>
+      {ready&&loaded&&<span className="statRemain">{objectStorage?"R2 按量存储":"GitHub 存储"}</span>}
     </span>
   );
 
@@ -1676,7 +1680,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
               ):(
                 <div className="previewFallback">
                   <Package size={32}/>
-                  <strong>暂不支持直接在线预览此格式</strong>
+                  <strong>{preview.item.size>limitForPreview?"大文件请下载后打开":"暂不支持直接在线预览此格式"}</strong>
                   <small>可点击下方「下载原文件」保存到本地打开查看。</small>
                 </div>
               )}

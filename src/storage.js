@@ -430,8 +430,6 @@ export async function readPublicNote(id) {
     return (await publicResponse('notes/' + encodeURIComponent(id))).json();
 }
 
-export const STORAGE_QUOTA_BYTES = 1024 * 1024 * 1024; // 1 GiB GitHub recommended repo & Pages limit
-
 export async function readList(kind) {
     return (await snapshot()).catalog[kind];
 }
@@ -444,7 +442,7 @@ export async function readVaultData() {
         folders: catalog.folders,
         noteFolders: catalog.noteFolders,
         repoDiskBytes: Math.max(0, Number(repoInfo?.size || 0) * 1024),
-        quotaBytes: STORAGE_QUOTA_BYTES,
+        objectStorage: authMode === 'worker' && (await findWorkerRoute()).health.objectStorage === true,
     };
 }
 
@@ -454,7 +452,75 @@ function entry(catalog, kind, id) {
     return found;
 }
 
+function storageRequest(path, method, body, json = true) {
+    const headers = {Authorization: 'Bearer ' + credential};
+    if (json && body !== undefined) headers['Content-Type'] = 'application/json';
+    return workerFetch('/api/storage/' + path, {
+        method, headers, body: json ? JSON.stringify(body) : body,
+        cache: 'no-store', referrerPolicy: 'no-referrer',
+    }).then(async response => {
+        const result = await response.json();
+        if (!response.ok) throw Object.assign(new Error(result.error || '文件传输失败。'), {status: response.status});
+        return result;
+    });
+}
+
+async function retryTransfer(send) {
+    for (let attempt = 0; ; attempt++) {
+        try { return await send(); }
+        catch (error) {
+            if (attempt >= 2 || (error.status && error.status < 500 && ![408,429].includes(error.status))) throw error;
+            await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+        }
+    }
+}
+
+async function uploadObject(file, folderId, progress) {
+    // Remember only transfer receipts. Check the actual bytes before reusing a part.
+    const fingerprint = JSON.stringify([folderId || '', file.name, file.size, file.lastModified]);
+    const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
+        n => n.toString(16).padStart(2, '0')).join('');
+    const checkpoint = 'wuyan-r2-transfer:' + await digest(new TextEncoder().encode(fingerprint));
+    let state;
+    try { state = JSON.parse(localStorage.getItem(checkpoint)); } catch {}
+    if (!state || Date.now() - state.started > 6 * 86400000) {
+        const session = await storageRequest('uploads', 'POST', {name: file.name, size: file.size, folderId});
+        if (session.entry) return session.entry;
+        state = {session, receipts: [], started: Date.now()};
+    }
+    const remember = () => {try {localStorage.setItem(checkpoint, JSON.stringify(state));} catch {}};
+    const forget = () => {try {localStorage.removeItem(checkpoint);} catch {}};
+    remember();
+    const {id, uploadId, partBytes} = state.session;
+    const base = 'uploads/' + encodeURIComponent(id) + '/';
+    const query = '?uploadId=' + encodeURIComponent(uploadId);
+    const parts = [];
+    for (let start = 0; start < file.size; start += partBytes) {
+        const part = file.slice(start, start + partBytes);
+        const number = parts.length + 1;
+        const hash = await digest(await part.arrayBuffer());
+        let receipt = state.receipts[number - 1];
+        if (!receipt || receipt.hash !== hash) {
+            const url = base + 'part' + query + '&part=' + number;
+            try {
+                receipt = {hash, part: await retryTransfer(() => storageRequest(url, 'PUT', part, false))};
+            } catch (error) {
+                if (error.status === 404 || error.status === 410) forget();
+                throw error;
+            }
+            state.receipts[number - 1] = receipt;
+            remember();
+        }
+        parts.push(receipt.part);
+        progress('正在上传 ' + file.name + ' · ' + Math.floor((start + part.size) / file.size * 100) + '%');
+    }
+    const entry = await retryTransfer(() => storageRequest(base + 'complete' + query, 'POST', {parts}));
+    forget();
+    return entry;
+}
+
 export async function uploadFiles(files, folderId, progress) {
+    const useObjects = authMode === 'worker' && (await findWorkerRoute()).health.objectStorage === true;
     const prepared = new Array(files.length);
     const failed = [];
     let cursor = 0;
@@ -464,7 +530,11 @@ export async function uploadFiles(files, folderId, progress) {
             const index = cursor++;
             const file = files[index];
             try {
-                if (file.size > limit) throw new Error('单个文件最大为 50 MiB。');
+                if (useObjects) {
+                    prepared[index] = await uploadObject(file, folderId, progress);
+                    continue;
+                }
+                if (file.size > limit) throw new Error('GitHub 通道单文件上限为 50 MiB。大文件请使用已启用 R2 的云端密码登录。');
                 const blob = await api(privateRepo, 'git/blobs', 'POST', {
                     encoding: 'base64', content: toBase64(new Uint8Array(await file.arrayBuffer()))
                 });
@@ -477,7 +547,7 @@ export async function uploadFiles(files, folderId, progress) {
     }
     await Promise.all(Array.from({length: Math.min(files.length, 2)}, prepareNext));
     const entries = prepared.filter(Boolean);
-    if (entries.length) {
+    if (entries.length && !useObjects) {
         progress('正在保存 ' + entries.length + ' 个文件到目录…');
         await change('Upload ' + entries.length + ' files', (catalog, changes) => {
             if (folderId) entry(catalog, 'folders', folderId);
@@ -515,6 +585,15 @@ export async function setVisibility(kind, item, makePublic) {
 }
 
 export async function deleteItemsBatch(kind, items, onProgress) {
+    const objectItems = kind === 'files' ? items.filter(item => item.storage === 'r2') : [];
+    if (objectItems.length) {
+        if (authMode !== 'worker') throw new Error('请使用云端密码登录后删除 R2 文件。');
+        const result = await storageRequest('delete', 'POST', {ids:objectItems.map(item=>item.id)});
+        const others = items.filter(item => item.storage !== 'r2');
+        if (!others.length) return result;
+        const legacy = await deleteItemsBatch(kind, others, onProgress);
+        return {deleted:result.deleted+legacy.deleted, unpublished:result.unpublished+legacy.unpublished};
+    }
     const uniqueIds = Array.from(new Set(items.map(x => x.id)));
     if (!uniqueIds.length) return {deleted: 0, unpublished: 0};
     const idSet = new Set(uniqueIds);
@@ -593,7 +672,7 @@ export async function request(path, opts = {}) {
 
     if (method === 'DELETE') {
         if (kind === 'folders' || kind === 'noteFolders') await removeFolder(kind === 'folders' ? 'files' : 'notes', id);
-        else await deleteItemsBatch(kind, [{id}]);
+        else await deleteItemsBatch(kind, [entry((await snapshot()).catalog, kind, id)]);
         return;
     }
 
@@ -697,7 +776,15 @@ export function previewKindFor(name) {
 
 export async function fetchFileBlob(item, authenticated = true) {
     let rawBlob;
-    if (authenticated && credential && item.sha) {
+    if (authenticated && item.storage === 'r2' && authMode === 'worker') {
+        const response = await workerFetch('/api/storage/download/' + encodeURIComponent(item.id), {
+            headers:{Authorization:'Bearer ' + credential}, cache:'no-store', referrerPolicy:'no-referrer',
+        });
+        if (!response.ok) throw new Error('无法读取文件，请刷新后重试。');
+        rawBlob = await response.blob();
+    } else if (authenticated && item.storage === 'r2' && !item.isPublic) {
+        throw new Error('请使用云端密码登录以读取私密 R2 文件。');
+    } else if (authenticated && credential && item.sha) {
         rawBlob = await api(privateRepo, 'git/blobs/' + item.sha, 'GET', undefined, true);
     } else {
         rawBlob = await (await publicResponse('files/' + encodeURIComponent(item.id))).blob();
@@ -712,6 +799,28 @@ export function saveBlobLocally(blob, filename) {
 }
 
 export async function download(item, authenticated = true) {
+    if (item.isPublic || !authenticated) {
+        const link = document.createElement('a');
+        link.href = (await findWorkerRoute()).origin + '/api/public/files/' + encodeURIComponent(item.id);
+        link.rel = 'noreferrer';
+        link.click();
+        return;
+    }
+    if (item.storage === 'r2') {
+        if (authMode !== 'worker') throw new Error('请使用云端密码登录以下载私密 R2 文件。');
+        const form = document.createElement('form');
+        form.method = 'POST';
+        form.action = (await findWorkerRoute()).origin + '/api/storage/download/' + encodeURIComponent(item.id);
+        const field = document.createElement('input');
+        field.type = 'hidden';
+        field.name = 'session';
+        field.value = credential;
+        form.append(field);
+        document.body.append(form);
+        form.submit();
+        form.remove();
+        return;
+    }
     const blob = await fetchFileBlob(item, authenticated);
     triggerBlobDownload(blob, item.name);
 }

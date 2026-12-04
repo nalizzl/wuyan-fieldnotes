@@ -1,3 +1,5 @@
+import {objectStorage, serveObject} from "./object-storage.js";
+
 const SESSION_TTL_REMEMBER = 7 * 24 * 60 * 60; // 7 days
 const SESSION_TTL_SHORT = 12 * 60 * 60;        // 12 hours
 const LOGIN_RL_WINDOW = 15 * 60;               // 15 min
@@ -164,6 +166,7 @@ async function publicAccess(request, env, path) {
   const item = (catalog[kind] || []).find(entry => entry.id === id && entry.isPublic === true);
   if (!item) return missing();
   if (kind === "notes") return jsonResponse(request, env, { ...publicMetadata(item), text: item.text || "" });
+  if (item.storage === "r2") return serveObject(request, env, item, corsHeaders(request, env));
   if (!/^[0-9a-f]{40}$/.test(item.sha || "")) return missing();
   const blob = await githubResponse(env, repo, "git/blobs/" + item.sha, "GET", undefined, true);
   const headers = corsHeaders(request, env);
@@ -269,6 +272,8 @@ function sanitizeFilename(rawName, senderName) {
   return sender ? `[${sender}] ${base}` : base;
 }
 
+const objects = objectStorage({githubApi, toBase64, requireOwnerSession, corsHeaders, jsonResponse});
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -283,10 +288,12 @@ export default {
       if (path === "/health" && request.method === "GET") {
         return jsonResponse(request, env, {
           ok: true,
+          objectStorage: Boolean(env.FILES),
           configured: Boolean(env.GITHUB_PAT && env.LOGIN_PASSWORD),
         });
       }
 
+      if (path.startsWith("/api/storage/")) return await objects.handle(request, env);
       if (path.startsWith("/api/public/")) return await publicAccess(request, env, path);
 
       // 2. Owner cross-device single-password login
@@ -541,7 +548,9 @@ export default {
         );
 
         await bumpRateLimit(env, rlKey, rl.count, DROP_RL_WINDOW);
-        const saved = await uploadDropFileToPrivateVault(env, new Uint8Array(buf), filename, drop.folderId);
+        const saved = env.FILES
+          ? await objects.saveDrop(env, buf, filename, drop.folderId)
+          : await uploadDropFileToPrivateVault(env, new Uint8Array(buf), filename, drop.folderId);
 
         const updatedDrop = { ...drop, uploadedCount: (drop.uploadedCount || 0) + 1 };
         await env.WUYAN_KV.put("drop:" + token, JSON.stringify(updatedDrop), {

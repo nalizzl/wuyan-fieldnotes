@@ -1,0 +1,153 @@
+const partBytes = 8 * 1024 * 1024;
+const maxParts = 10000;
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const key = id => "files/" + id;
+
+export async function serveObject(request, env, item, headers) {
+  if (!env.FILES || !uuid.test(item.id)) return new Response(null, {status: 404, headers});
+  const range = request.headers.get("Range");
+  let offset = 0, length = item.size;
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (match && (match[1] || match[2])) {
+      offset = match[1] ? Number(match[1]) : Math.max(0, item.size - Number(match[2]));
+      const end = match[1] && match[2] ? Math.min(item.size - 1, Number(match[2])) : item.size - 1;
+      length = end - offset + 1;
+      if (!Number.isSafeInteger(offset) || length <= 0) {
+        headers.set("Content-Range", "bytes */" + item.size);
+        return new Response(null, {status: 416, headers});
+      }
+    }
+  }
+  const partial = length !== item.size || offset !== 0 || (range && /^bytes=(?:\d+-\d*|-\d+)$/.test(range));
+  const obj = await env.FILES.get(key(item.id), partial ? {range: {offset, length}} : undefined);
+  if (!obj) return new Response(null, {status: 404, headers});
+  headers.set("Content-Type", "application/octet-stream");
+  headers.set("Content-Disposition", "attachment; filename*=UTF-8''" + encodeURIComponent(item.name).replace(/['()*]/g,c=>"%"+c.charCodeAt(0).toString(16)));
+  headers.set("Cache-Control", "private, no-store");
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
+  headers.set("Accept-Ranges", "bytes");
+  headers.set("Content-Length", String(length));
+  if (partial) headers.set("Content-Range", `bytes ${offset}-${offset+length-1}/${item.size}`);
+  return new Response(obj.body, {status: partial ? 206 : 200, headers});
+}
+
+// Source of truth for ownership, visibility and filenames remains the private catalog.
+export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHeaders, jsonResponse}) {
+  async function editCatalog(env, edit) {
+    const repo = env.PRIVATE_REPO || "wuyan-vault-data";
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const info = await githubApi(env, repo, "contents/vault.json?ref=main").catch(error => {
+        if (error.status !== 404) throw error;
+        return null;
+      });
+      const bytes = !info ? null : info.encoding === "base64"
+        ? Uint8Array.from(atob(info.content), c => c.charCodeAt(0))
+        : await githubApi(env, repo, "git/blobs/" + info.sha, "GET", undefined, true);
+      const catalog = bytes ? JSON.parse(new TextDecoder().decode(bytes)) : {};
+      catalog.files ||= [];
+      const result = edit(catalog);
+      if (!result.changed) return result.value;
+      try {
+        await githubApi(env, repo, "contents/vault.json", "PUT", {
+          message: "Update object storage directory", content: toBase64(new TextEncoder().encode(JSON.stringify(catalog))),
+          ...(info ? {sha: info.sha} : {}),
+        });
+        return result.value;
+      } catch (error) {
+        if (![409,422].includes(error.status) || attempt === 3) throw error;
+      }
+    }
+  }
+
+  async function register(env, id, object) {
+    const meta = object.customMetadata;
+    if (!meta || object.size !== Number(meta.size)) throw new Error("Object size mismatch");
+    return editCatalog(env, catalog => {
+      const existing = catalog.files.find(file => file.id === id);
+      if (existing) return {changed: false, value: existing};
+      const folderId = catalog.folders?.some(folder => folder.id === meta.folderId) ? meta.folderId : "";
+      const item = {id, storage: "r2", size: object.size, name: meta.name, date: meta.date, folderId, isPublic: false};
+      catalog.files.push(item);
+      return {changed: true, value: item};
+    });
+  }
+
+  async function saveDrop(env, bytes, name, folderId) {
+    const id = crypto.randomUUID();
+    const obj = await env.FILES.put(key(id), bytes, {customMetadata: {
+      name, size: String(bytes.byteLength), folderId: folderId || "", date: new Date().toISOString(),
+    }});
+    return register(env, id, obj);
+  }
+
+  async function handle(request, env) {
+    const url = new URL(request.url);
+    const path = url.pathname.slice("/api/storage/".length);
+    const reply = (data, status = 200) => jsonResponse(request, env, data, status);
+    if (!env.FILES) return reply({error: "R2 存储尚未启用。"}, 503);
+    // A native browser POST starts a streamed private download without putting the session in a URL.
+    const download = /^download\/([a-f0-9-]+)$/.exec(path);
+    let authRequest = request;
+    if (download && request.method === "POST") {
+      if (!request.headers.get("Content-Type")?.startsWith("application/x-www-form-urlencoded")) return reply({}, 400);
+      const form = new URLSearchParams(await request.text());
+      authRequest = new Request(request.url, {headers: {Authorization: "Bearer " + form.get("session")}});
+    }
+    if (!await requireOwnerSession(authRequest, env)) return reply({error: "请使用云端密码重新登录。"}, 401);
+    if (download && ["POST","GET"].includes(request.method)) {
+      const item = await editCatalog(env, c => ({value: c.files.find(f => f.id === download[1] && f.storage === "r2")}));
+      return item ? serveObject(request, env, item, corsHeaders(request, env)) : reply({}, 404);
+    }
+    if (path === "uploads" && request.method === "POST") {
+      const {name, size, folderId} = await request.json();
+      if (!Number.isSafeInteger(size) || size < 0 || size > partBytes * maxParts || typeof name !== "string" || !name.trim() || name.length > 255 || (folderId && (typeof folderId !== "string" || folderId.length > 128))) return reply({error: "文件大小或名称无效。"}, 400);
+      const id = crypto.randomUUID();
+      const customMetadata = {name, size: String(size), folderId: folderId || "", date: new Date().toISOString()};
+      if (!size) return reply({entry: await register(env, id, await env.FILES.put(key(id), "", {customMetadata}))});
+      const {uploadId} = await env.FILES.createMultipartUpload(key(id), {customMetadata});
+      return reply({id, uploadId, partBytes});
+    }
+    const upload = /^uploads\/([\da-f-]+)\/(part|complete|abort)$/.exec(path);
+    if (upload && uuid.test(upload[1])) {
+      const [, id, action] = upload;
+      const uploadId = url.searchParams.get("uploadId");
+      if (!uploadId) return reply({}, 400);
+      const session = env.FILES.resumeMultipartUpload(key(id), uploadId);
+      if (action === "part" && request.method === "PUT") {
+        const number = Number(url.searchParams.get("part"));
+        const len = Number(request.headers.get("Content-Length"));
+        if (!Number.isInteger(number) || number < 1 || number > maxParts || len <= 0 || len > partBytes || !request.body) return reply({error:"分片大小无效。"}, 400);
+        const bytes = await request.arrayBuffer();
+        if (bytes.byteLength !== len || bytes.byteLength > partBytes) return reply({error:"分片长度不一致。"}, 400);
+        return reply(await session.uploadPart(number, bytes));
+      }
+      if (action === "complete" && request.method === "POST") {
+        const {parts} = await request.json();
+        if (!Array.isArray(parts) || !parts.length || parts.length > maxParts || !parts.every((p,i)=>p.partNumber === i+1 && typeof p.etag === "string")) return reply({}, 400);
+        const obj = await env.FILES.head(key(id)) || await session.complete(parts);
+        return reply(await register(env, id, obj));
+      }
+      if (action === "abort" && request.method === "DELETE") {
+        await session.abort();
+        return reply({ok: true});
+      }
+    }
+    if (path === "delete" && request.method === "POST") {
+      const {ids} = await request.json();
+      if (!Array.isArray(ids) || !ids.length || !ids.every(id=>uuid.test(id))) return reply({}, 400);
+      const selected = new Set(ids);
+      const entries = await editCatalog(env, c => ({value: c.files.filter(f=>selected.has(f.id) && f.storage === "r2")}));
+      for (let i=0;i<entries.length;i+=1000) await env.FILES.delete(entries.slice(i,i+1000).map(f=>key(f.id)));
+      const removed = new Set(entries.map(f=>f.id));
+      return reply(await editCatalog(env, c => {
+        const matches = c.files.filter(f=>removed.has(f.id) && f.storage === "r2");
+        c.files = c.files.filter(f=>!removed.has(f.id) || f.storage !== "r2");
+        return {changed: !!matches.length, value: {deleted: matches.length, unpublished: matches.filter(f=>f.isPublic).length}};
+      }));
+    }
+    return reply({}, 404);
+  }
+  return {handle, saveDrop};
+}
