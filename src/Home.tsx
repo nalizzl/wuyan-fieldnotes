@@ -414,7 +414,9 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     }
   },[ready]);
 
+  const directoryRevision=useRef(0);
   const reload=useCallback(async(kind:Section)=>{
+    const directoryVersion=directoryRevision.current;
     const revision=coverRevision.current;
     const canSyncCover=()=>revision===coverRevision.current&&revision%2===0;
     const token=++seq.current;setLoadError("");setLoaded(false);
@@ -439,6 +441,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
         }),
       ]);
       if(token!==seq.current)return;
+      if(directoryVersion!==directoryRevision.current){void reload(kind);return;}
       setFiles(vault.files.map((f:Entry)=>({...f,folderId:f.folderId??"",isPublic:Boolean(f.isPublic)})));
       setNotes(vault.notes.map((n:Entry)=>({...n,folderId:n.folderId??"",isPublic:Boolean(n.isPublic)})));
       setFolders(vault.folders.sort((a:Folder,b:Folder)=>a.name.localeCompare(b.name,"zh")));
@@ -602,24 +605,29 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     if(lock.current||!all.length)return;
     lock.current=true;setBusy(true);setProgress("正在上传 "+all.length+" 个文件…");
     try{
-      const {saved,failed}=await uploadFiles(all,folderId,setProgress);
+      const {saved,entries,failed}=await uploadFiles(all,folderId,setProgress);
+      if(saved){
+        directoryRevision.current++;
+        const addedIds=new Set(entries.map((item:Entry)=>item.id));
+        setFiles(current=>[...current.filter(item=>!addedIds.has(item.id)),...entries]);
+      }
       setNotice("已上传 "+saved+" 个文件（默认私密）"+(failed.length?"；上传失败："+failed.join("、"):""));
     }catch(err){
       setNotice("保存文件目录失败："+(err as Error).message);
     }finally{
       setProgress("");setBusy(false);lock.current=false;
     }
-    if(section==="files")await reload("files");
   }
 
   async function saveNote(){
     if(!note||saving)return;
     setSaving(true);
     try{
-      await request("notes"+(note.id?"/"+note.id:""),body(note.id?"PUT":"POST",{name:note.name.trim(),text:note.text,folderId:note.id?note.folderId:folderId}));
+      const savedNote=await request<Entry>("notes"+(note.id?"/"+note.id:""),body(note.id?"PUT":"POST",{name:note.name.trim(),text:note.text,folderId:note.id?note.folderId:folderId}));
+      directoryRevision.current++;
+      setNotes(current=>[...current.filter(item=>item.id!==savedNote.id),savedNote]);
       setNote(null);
       setNotice(note.id?"笔记已保存":"笔记已创建（默认私密）");
-      await reload("notes");
     }catch(err){setNotice((err as Error).message)}
     finally{setSaving(false)}
   }
@@ -630,6 +638,10 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     const targets=[...removeList];
     try{
       const res=await deleteItemsBatch(section,targets,msg=>setProgress(msg));
+      directoryRevision.current++;
+      const removed=new Set(targets.map(item=>item.id));
+      const update=section==="files"?setFiles:setNotes;
+      update(current=>current.filter(item=>!removed.has(item.id)));
       setProgress("");
       setRemoveList(null);
       setSelected(curr=>curr.filter(id=>!targets.some(t=>t.id===id)));
@@ -639,7 +651,6 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
           ? `已删除 ${res.deleted} ${unit}，并同步移除 ${res.unpublished} 项公开副本`
           : `已删除 ${res.deleted} ${unit}`
       );
-      await reload(section);
     }catch(err){
       setProgress("");
       setNotice((err as Error).message);
@@ -857,9 +868,12 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   }
 
   async function moveItems(ids:string[],target:string){
-    await moveItemsBatch(section,ids,target);
+    const moved=await moveItemsBatch(section,ids,target);
+    directoryRevision.current++;
+    const updated=new Map<string,Entry>(moved.map((item:Entry)=>[item.id,item]));
+    const update=cloud?setFiles:setNotes;
+    update(current=>current.map(item=>updated.get(item.id)??item));
     setSelected([]);
-    await reload(section);
     const rootName=cloud?"仓库根目录":"博客根目录";
     const unit=cloud?"个文件":"篇笔记";
     const targetName=activeFolders.find(f=>f.id===target)?.name||(target?"新文件夹":rootName);

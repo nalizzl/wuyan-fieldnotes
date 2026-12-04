@@ -256,23 +256,53 @@ export function resolvePublicAssetUrls(repoPath, version) {
     return {src: localUrl, fallbackSrc: remoteUrl};
 }
 
+async function readCatalog(repo, path, revision = 'main') {
+    let info;
+    try {
+        info = await api(repo, 'contents/' + path + '?ref=' + revision);
+    } catch (error) {
+        if (error.status !== 404) throw error;
+        return {catalog: normalizeCatalog({}), sha: null};
+    }
+    let text;
+    if (info.encoding === 'base64' && typeof info.content === 'string') {
+        const bytes = Uint8Array.from(atob(info.content), c => c.charCodeAt(0));
+        text = new TextDecoder().decode(bytes);
+    } else {
+        const file = await api(repo, 'git/blobs/' + info.sha, 'GET', undefined, true);
+        text = await file.text();
+    }
+    return {catalog: normalizeCatalog(JSON.parse(text)), sha: info.sha};
+}
+
 async function snapshotRepo(repo, catalogPath) {
     const head = await api(repo, 'git/ref/heads/main');
     const revision = head.object.sha;
-    const commit = await api(repo, 'git/commits/' + revision);
-    let catalog;
-    try {
-        const file = await api(repo, 'contents/' + catalogPath + '?ref=' + revision, 'GET', undefined, true);
-        catalog = JSON.parse(await file.text());
-    } catch (error) {
-        if (error.status !== 404) throw error;
-        catalog = {};
-    }
-    return {catalog: normalizeCatalog(catalog), revision, tree: commit.tree.sha};
+    const [commit, snapshot] = await Promise.all([
+        api(repo, 'git/commits/' + revision),
+        readCatalog(repo, catalogPath, revision),
+    ]);
+    return {catalog: snapshot.catalog, revision, tree: commit.tree.sha};
 }
 
 function snapshot() {
-    return snapshotRepo(privateRepo, 'vault.json');
+    return readCatalog(privateRepo, 'vault.json');
+}
+
+// Contents API atomically compares the file SHA and commits the new catalog.
+async function changeCatalog(repo, path, message, edit) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+        const {catalog, sha} = await readCatalog(repo, path);
+        const result = edit(catalog);
+        if (result === unchangedCatalog) return;
+        const content = toBase64(new TextEncoder().encode(JSON.stringify(catalog)));
+        try {
+            await api(repo, 'contents/' + path, 'PUT', {message, content, ...(sha ? {sha} : {})});
+            return result;
+        } catch (error) {
+            if (![409, 422].includes(error.status) || attempt === 2) throw error;
+        }
+    }
 }
 
 const unchangedCatalog = Symbol('unchanged catalog');
@@ -281,7 +311,7 @@ async function changeRepo(repo, catalogPath, message, edit) {
     for (let attempt = 0; attempt < 3; attempt++) {
         const {catalog, revision, tree} = await snapshotRepo(repo, catalogPath);
         const changes = [];
-        const result = await edit(catalog, changes, revision);
+        const result = await edit(catalog, changes, revision, tree);
         if (result === unchangedCatalog) return;
         changes.push({path: catalogPath, mode: '100644', type: 'blob', content: JSON.stringify(catalog)});
         const next = await api(repo, 'git/trees', 'POST', {base_tree: tree, tree: changes});
@@ -478,7 +508,7 @@ export async function uploadFiles(files, folderId, progress) {
             }
         });
     }
-    return {saved: entries.length, failed};
+    return {saved: entries.length, entries, failed};
 }
 
 async function removeManyFromPublicSite(kind, itemsToRemove, allFolders) {
@@ -662,25 +692,34 @@ export async function deleteItemsBatch(kind, items, onProgress) {
     let deletedCount = 0;
 
     onProgress?.(`正在删除 ${uniqueIds.length} 项…`);
-    await change(
-        uniqueIds.length === 1 ? 'Delete ' + kind : 'Delete ' + uniqueIds.length + ' ' + kind,
-        async (catalog, changes, revision) => {
-            const existing = catalog[kind].filter(x => idSet.has(x.id));
-            if (!existing.length) throw new Error('所选项目已不存在，请刷新。');
-            deletedCount = existing.length;
-            removedPublic = existing.filter(x => x.isPublic);
-            remainingFolders = [...catalog[folderKey]];
-            catalog[kind] = catalog[kind].filter(x => !idSet.has(x.id));
-            if (kind === 'files') {
-                for (const file of existing) {
-                    const objPath = 'objects/' + file.id;
-                    if (await pathExistsInRepo(privateRepo, objPath, revision)) {
-                        changes.push({path: objPath, mode: '100644', type: 'blob', sha: null});
-                    }
+    const message = 'Delete ' + kind;
+    function removeEntries(catalog) {
+        const existing = catalog[kind].filter(item => idSet.has(item.id));
+        if (!existing.length) throw new Error('所选项目已不存在，请刷新。');
+        deletedCount = existing.length;
+        removedPublic = existing.filter(item => item.isPublic);
+        remainingFolders = catalog[folderKey];
+        catalog[kind] = catalog[kind].filter(item => !idSet.has(item.id));
+        return existing;
+    }
+    if (kind === 'files') {
+        await change(message, async (catalog, changes, revision, tree) => {
+            const existing = removeEntries(catalog);
+            const root = await api(privateRepo, 'git/trees/' + tree);
+            const objects = root.tree.find(item => item.path === 'objects' && item.type === 'tree');
+            if (!objects && !root.truncated) return;
+            const directory = objects && await api(privateRepo, 'git/trees/' + objects.sha);
+            const paths = new Set(directory?.tree.map(item => item.path));
+            for (const file of existing) {
+                const path = 'objects/' + file.id;
+                if (paths.has(file.id) || ((!directory || directory.truncated) && await pathExistsInRepo(privateRepo, path, revision))) {
+                    changes.push({path, mode: '100644', type: 'blob', sha: null});
                 }
             }
-        }
-    );
+        });
+    } else {
+        await changeCatalog(privateRepo, 'vault.json', message, removeEntries);
+    }
 
     if (removedPublic.length) {
         onProgress?.(`正在同步清理 ${removedPublic.length} 项公开副本…`);
@@ -713,42 +752,31 @@ export async function removeFolder(kind, id) {
             }
         }
     });
-    await change('Remove folder', moveToRoot);
+    await changeCatalog(privateRepo, 'vault.json', 'Remove folder', moveToRoot);
 }
 
 export async function moveItemsBatch(kind, ids, targetFolderId) {
-    const uniqueIds = Array.from(new Set(ids));
-    if (!uniqueIds.length) return [];
+    const selected = new Set(ids);
+    if (!selected.size) return [];
+    const folder = targetFolderId || '';
     const folderKey = folderKeyFor(kind);
-    const idSet = new Set(uniqueIds);
-
-    let movedPublicIds = [];
-    let allFolders = [];
-
-    await change(
-        uniqueIds.length === 1 ? 'Move ' + kind : 'Move ' + uniqueIds.length + ' ' + kind,
-        catalog => {
-            if (targetFolderId) entry(catalog, folderKey, targetFolderId);
+    const state = await changeCatalog(privateRepo, 'vault.json', 'Move ' + kind, catalog => {
+        if (folder) entry(catalog, folderKey, folder);
+        const moving = catalog[kind].filter(item => selected.has(item.id));
+        if (moving.length !== selected.size) throw new Error('部分项目已被删除，请刷新后重试。');
+        for (const item of moving) item.folderId = folder;
+        return {moving, folders: catalog[folderKey]};
+    });
+    const publicIds = new Set(state.moving.filter(item => item.isPublic).map(item => item.id));
+    if (publicIds.size) {
+        await changeCatalog(siteRepo, publicIndexPath, 'Sync moved public ' + kind, catalog => {
             for (const item of catalog[kind]) {
-                if (idSet.has(item.id)) {
-                    item.folderId = targetFolderId || '';
-                    if (item.isPublic) movedPublicIds.push(item.id);
-                }
+                if (publicIds.has(item.id)) item.folderId = folder;
             }
-            allFolders = [...catalog[folderKey]];
-        }
-    );
-
-    if (movedPublicIds.length) {
-        const pubSet = new Set(movedPublicIds);
-        await changeRepo(siteRepo, publicIndexPath, 'Sync moved public ' + kind, publicCatalog => {
-            for (const pubItem of publicCatalog[kind]) {
-                if (pubSet.has(pubItem.id)) pubItem.folderId = targetFolderId || '';
-            }
-            prunePublicFoldersFor(publicCatalog, kind, allFolders);
+            prunePublicFoldersFor(catalog, kind, state.folders);
         });
     }
-    return [];
+    return state.moving;
 }
 
 export async function request(path, opts = {}) {
@@ -773,7 +801,8 @@ export async function request(path, opts = {}) {
     }
 
     let syncTask = null;
-    const result = await change('Update ' + kind, catalog => {
+    const result = await changeCatalog(privateRepo, 'vault.json', 'Update ' + kind, catalog => {
+        syncTask = null;
         const name = data.name.trim();
         if (!name) throw new Error('请输入名称。');
         if ((kind === 'folders' || kind === 'noteFolders') && catalog[kind].some(x => x.name.toLowerCase() === name.toLowerCase())) {
