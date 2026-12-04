@@ -1443,6 +1443,24 @@ dialog.previewDialog {
   padding: 12px 14px;
   color: var(--ink);
 }
+.folderCard { position: relative; min-width: 0; }
+.folderCard > a { height: 100%; }
+.managedFolder > a { padding-right: 48px; }
+.folderDelete {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+}
+.folderDelete:hover, .folderDelete:focus-visible { color: var(--danger); background: #fff2f2; }
 .folderGrid a:hover {
   transform: translateY(-2px);
   background: var(--glass-bg-hover);

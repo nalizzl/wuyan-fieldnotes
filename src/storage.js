@@ -275,11 +275,14 @@ function snapshot() {
     return snapshotRepo(privateRepo, 'vault.json');
 }
 
+const unchangedCatalog = Symbol('unchanged catalog');
+
 async function changeRepo(repo, catalogPath, message, edit) {
     for (let attempt = 0; attempt < 3; attempt++) {
         const {catalog, revision, tree} = await snapshotRepo(repo, catalogPath);
         const changes = [];
         const result = await edit(catalog, changes, revision);
+        if (result === unchangedCatalog) return;
         changes.push({path: catalogPath, mode: '100644', type: 'blob', content: JSON.stringify(catalog)});
         const next = await api(repo, 'git/trees', 'POST', {base_tree: tree, tree: changes});
         const commit = await api(repo, 'git/commits', 'POST', {message, tree: next.sha, parents: [revision]});
@@ -686,6 +689,33 @@ export async function deleteItemsBatch(kind, items, onProgress) {
     return {deleted: deletedCount, unpublished: removedPublic.length};
 }
 
+export async function removeFolder(kind, id) {
+    if (!id || !['files', 'notes'].includes(kind)) throw new Error('文件夹无效。');
+    const key = folderKeyFor(kind);
+    function moveToRoot(catalog) {
+        const members = catalog[kind].filter(item => item.folderId === id);
+        if (!members.length && !catalog[key].some(folder => folder.id === id)) return unchangedCatalog;
+        for (const item of members) item.folderId = '';
+        catalog[key] = catalog[key].filter(folder => folder.id !== id);
+        return members;
+    }
+
+    // Finish the public copy first so the owner can retry while the folder is still visible.
+    await changeRepo(siteRepo, publicIndexPath, 'Remove public folder', async (catalog, changes, revision) => {
+        const members = moveToRoot(catalog);
+        if (members === unchangedCatalog) return unchangedCatalog;
+        if (kind === 'notes') {
+            for (const note of members) {
+                const path = note.publicPath || ('docs/public/notes/' + note.id + '.json');
+                const file = await api(siteRepo, 'contents/' + encodeRepoPath(path) + '?ref=' + revision, 'GET', undefined, true);
+                const body = JSON.parse(await file.text());
+                changes.push({path, mode: '100644', type: 'blob', content: JSON.stringify({...body, folderId: ''})});
+            }
+        }
+    });
+    await change('Remove folder', moveToRoot);
+}
+
 export async function moveItemsBatch(kind, ids, targetFolderId) {
     const uniqueIds = Array.from(new Set(ids));
     if (!uniqueIds.length) return [];
@@ -732,7 +762,8 @@ export async function request(path, opts = {}) {
     }
 
     if (method === 'DELETE') {
-        await deleteItemsBatch(kind, [{id}]);
+        if (kind === 'folders' || kind === 'noteFolders') await removeFolder(kind === 'folders' ? 'files' : 'notes', id);
+        else await deleteItemsBatch(kind, [{id}]);
         return;
     }
 
@@ -751,7 +782,10 @@ export async function request(path, opts = {}) {
         const item = id ? entry(catalog, kind, id) : {id: crypto.randomUUID(), isPublic: false};
         Object.assign(item, {name, date: new Date().toISOString()});
         if (kind === 'notes') {
-            if (!id) item.folderId = data.folderId || '';
+            if (!id) {
+                if (data.folderId) entry(catalog, 'noteFolders', data.folderId);
+                item.folderId = data.folderId || '';
+            }
             Object.assign(item, {text: data.text, size: new Blob([data.text]).size});
         }
         if (!id) catalog[kind].push(item);

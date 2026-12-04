@@ -12,7 +12,7 @@ import {FolderDialog,type FolderAction,type Folder} from "../components/folder-d
 import {
   request, readVaultData, readPublicCatalog, readPublicNote, STORAGE_QUOTA_BYTES,
   uploadFiles, download, downloadNote, downloadBatch, fetchFileBlob, previewKindFor, saveBlobLocally,
-  setVisibility, setVisibilityBatch, deleteItemsBatch, moveItemsBatch, getPublicUrl,
+  setVisibility, setVisibilityBatch, deleteItemsBatch, moveItemsBatch, removeFolder, getPublicUrl,
   resolvePublicAssetUrls, readOwnerCoverCatalog, saveCloudCover, updateCloudCoverMeta, clearCloudCover,
   listDrops, createDrop, revokeDrop
 } from "./storage";
@@ -813,6 +813,20 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     return folder;
   }
 
+  function confirmFolderDeletion(folder:Folder){
+    setFolderAction({kind:"delete",folder,count:items.filter(item=>item.folderId===folder.id).length});
+  }
+  async function deleteFolder(id:string){
+    await removeFolder(section,id);
+    if(folderId===id){
+      window.history.replaceState(window.history.state,"",rootHash);
+      readRoute();
+    }
+    setSelected([]);
+    await reload(section);
+    setNotice("文件夹已删除");
+  }
+
   async function moveItems(ids:string[],target:string){
     await moveItemsBatch(section,ids,target);
     setSelected([]);
@@ -1113,6 +1127,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
                 <strong>{activeFolder?.name||"文件夹"}</strong>
               </div>
             )}
+            {ready&&activeFolder&&<button className="outline" onClick={()=>confirmFolderDeletion(activeFolder)}><Trash2 size={16}/>删除文件夹</button>}
             {ready&&!folderId&&<button className="outline" onClick={()=>setFolderAction({kind:"create"})}><FolderPlus size={16}/>新建文件夹</button>}
             {ready&&folderId&&cloud&&<button className="outline" disabled={busy||!activeFolder} onClick={()=>picker.current?.click()}><Upload size={16}/>上传到此文件夹</button>}
             {ready&&folderId&&!cloud&&<button className="outline" disabled={!activeFolder} onClick={addNote}><Plus size={16}/>写笔记到此文件夹</button>}
@@ -1206,11 +1221,14 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
         {loaded&&visibleFolders.length>0&&(
           <div className="folderGrid">
             {visibleFolders.map(f=>(
-              <a key={f.id} href={folderHashPrefix+f.id+viewSuffix} onClick={openDirectory}>
+              <div className={ready?"folderCard managedFolder":"folderCard"} key={f.id}>
+              <a href={folderHashPrefix+f.id+viewSuffix} onClick={openDirectory}>
                 <span className="folderGlyph"><FolderIcon size={18}/></span>
                 <span>{f.name}</span>
                 <small>{folderCounts.get(f.id)||0} {unitLabel}</small>
               </a>
+              {ready&&<button type="button" className="folderDelete" title="删除文件夹" aria-label={"删除文件夹 "+f.name} onClick={()=>confirmFolderDeletion(f)}><Trash2 size={16}/></button>}
+              </div>
             ))}
           </div>
         )}
@@ -1369,6 +1387,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
         onClose={()=>setFolderAction(null)}
         onCreate={createFolder}
         onMove={moveItems}
+        onDelete={deleteFolder}
       />
     )}
     <dialog ref={modal} className={preview?"previewDialog":dropManagerOpen?"dropManagerDialog":""} onCancel={e=>{if(saving||dropCreating){e.preventDefault();return}closeModal()}}>
