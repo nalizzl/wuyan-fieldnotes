@@ -1,4 +1,4 @@
-import {maxFileMb, chunkSize, storePart} from "./drop-parts.js";
+import {maxFileMb, chunkSize, storePart, inviteUsage} from "./drop-parts.js";
 import {getR2UsageReport, abortIncompleteMultipartUploads} from "./r2-usage.js";
 import {AwsV4Signer} from "aws4fetch";
 
@@ -81,13 +81,19 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
           catalog.dropCounts ||= {};
           const count = catalog.dropCounts[drop.id] || 0;
           if (drop.maxFiles && count >= drop.maxFiles) throw Object.assign(new Error("Drop full"), {code:"DROP_FULL"});
+          catalog.dropBytes ||= {};
+          const usage = inviteUsage(drop, catalog.dropCounts, catalog.dropBytes);
+          if (usage.totalBytes !== null) {
+            if (size > usage.totalBytes - usage.uploadedBytes) throw Object.assign(new Error("Drop quota reached"), {code:"DROP_BYTES"});
+            catalog.dropBytes[drop.id] = usage.uploadedBytes + size;
+          }
           catalog.dropCounts[drop.id] = count + 1;
         }
         catalog.files.push(item);
         changed = true;
         return item;
       });
-      return {changed, value: drop ? entries.map(item=>({...item,uploadedCount:catalog.dropCounts[drop.id]})) : entries};
+      return {changed, value: drop ? entries.map(item=>({...item,...inviteUsage(drop,catalog.dropCounts,catalog.dropBytes || {})})) : entries};
     });
   }
 
@@ -232,5 +238,5 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
     }
     return reply({}, 404);
   }
-  return {handle, saveDrop, registerFiles, dropCounts:env=>editCatalog(env,c=>({value:c.dropCounts || {}}))};
+  return {handle, saveDrop, registerFiles, dropUsage:env=>editCatalog(env,c=>({value:{counts:c.dropCounts || {},bytes:c.dropBytes || {}}}))};
 }

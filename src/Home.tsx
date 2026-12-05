@@ -39,7 +39,7 @@ type DropRecord={
   createdAt:string;
   expiresAt:string;
   maxFiles:number;
-  maxFileMb:number;
+  maxFileMb:number; totalBytes?:number|null; sharedBudget?:boolean;
   uploadedCount:number;
 };
 type PreviewKind="pdf"|"image"|"video"|"audio"|"text"|"unsupported";
@@ -2466,13 +2466,13 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
                     </select>
                   </label>
                   <label>
-                    单文件上限
+                    全部文件共用总容量
                     <select disabled={dropCreating} value={dropMaxMb} onChange={e=>setDropMaxMb(Number(e.target.value))}>
                       <option value={10}>10 MiB</option>
                       <option value={25}>25 MiB</option>
                       <option value={1024}>1 GiB</option>
                       <option value={10240}>10 GiB</option>
-                      <option value={640000}>仓库上限（625 GiB）</option>
+                      <option value={640000}>625 GiB</option>
                     </select>
                   </label>
                 </div>
@@ -2513,7 +2513,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
                             <span>·</span>
                             <span>{d.maxFiles>0?`已收 ${d.uploadedCount} / ${d.maxFiles} 份`:`已收 ${d.uploadedCount} 份`}</span>
                             <span>·</span>
-                            <span>≤ {d.maxFileMb % 1024 === 0 ? (d.maxFileMb / 1024)+" GiB" : d.maxFileMb+" MiB"}</span>
+                            <span>{d.totalBytes || d.sharedBudget ? "共用总容量 " : "单文件上限 "}{d.maxFileMb % 1024 === 0 ? (d.maxFileMb / 1024)+" GiB" : d.maxFileMb+" MiB"}</span>
                           </div>
                           <div className="dropItemActions">
                             <button

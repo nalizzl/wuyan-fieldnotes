@@ -14,6 +14,8 @@ type DropMeta = {
   maxFiles: number;
   multipart?: boolean;
   maxFileMb: number;
+  totalBytes?: number|null;
+  uploadedBytes?: number|null;
   uploadedCount: number;
 };
 
@@ -95,12 +97,13 @@ export default function DropPage({token}: {token: string}) {
   }, [token]);
 
   const remaining = meta && meta.maxFiles > 0 ? Math.max(0, meta.maxFiles - meta.uploadedCount) : null;
-  const full = remaining !== null && remaining <= 0;
+  const full = (remaining !== null && remaining <= 0) || Boolean(meta?.totalBytes && (meta.uploadedBytes || 0) >= meta.totalBytes);
 
   async function handleFiles(fileList: File[]) {
     if (!meta || uploading || !fileList.length || full) return;
     setUploading(true);
     let currentCount = meta.uploadedCount;
+    let used = meta.uploadedBytes || 0;
 
     for (const file of fileList) {
       const recId = crypto.randomUUID();
@@ -113,9 +116,9 @@ export default function DropPage({token}: {token: string}) {
         ]);
         break;
       }
-      if (file.size > maxBytes) {
+      if (file.size > (meta.totalBytes ? meta.totalBytes-used : maxBytes)) {
         setRecords((prev) => [
-          {id: recId, name: file.name, size: file.size, status: "error", detail: `超过单文件 ${meta.maxFileMb} MB 限制`},
+          {id: recId, name: file.name, size: file.size, status: "error", detail: meta.totalBytes ? "超过链接剩余总容量" : `超过单文件 ${meta.maxFileMb} MB 限制`},
           ...prev,
         ]);
         continue;
@@ -140,7 +143,8 @@ export default function DropPage({token}: {token: string}) {
           );
         }, meta.multipart);
         currentCount = typeof res.uploadedCount === "number" ? res.uploadedCount : currentCount + 1;
-        setMeta((curr) => (curr ? {...curr, uploadedCount: currentCount} : curr));
+        used = res.uploadedBytes ?? used;
+        setMeta((curr) => (curr ? {...curr, uploadedBytes:used, uploadedCount: currentCount} : curr));
         setRecords((prev) =>
           prev.map((r) => (r.id === recId ? {...r, name: res.name || r.name, status: "done", percent: 100, loadedBytes: r.size, detail: "已安全送达"} : r))
         );
@@ -198,7 +202,7 @@ export default function DropPage({token}: {token: string}) {
                     <FileUp size={13}/>
                     {remaining !== null ? `剩余可传 ${remaining} / ${meta.maxFiles} 份` : `已接收 ${meta.uploadedCount} 份`}
                   </span>
-                  <span className="dropMetaChip"><ShieldCheck size={13}/>单文件 ≤ {meta.maxFileMb % 1024 === 0 ? (meta.maxFileMb / 1024)+" GiB" : meta.maxFileMb+" MiB"}</span>
+                  <span className="dropMetaChip"><ShieldCheck size={13}/>{meta.totalBytes ? "所有文件共用总容量 " : "单文件 ≤ "}{meta.maxFileMb % 1024 === 0 ? (meta.maxFileMb / 1024)+" GiB" : meta.maxFileMb+" MiB"}{meta.totalBytes ? " · 剩余 "+((meta.totalBytes-(meta.uploadedBytes || 0))/1048576).toFixed(2)+" MiB" : ""}</span>
                 </div>
               </div>
 

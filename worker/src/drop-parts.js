@@ -2,6 +2,13 @@ const mib = 1024 * 1024;
 export const maxFileMb = 640000;
 export const chunkSize = bytes => Math.max(8, Math.ceil(bytes / (10000 * mib))) * mib;
 
+export function inviteUsage(drop, counts, bytes) {
+    const uploadedCount = counts[drop.id] || 0;
+    // Older, already-used invitations had no byte ledger.
+    const shared = drop.sharedBudget || uploadedCount === 0 || bytes[drop.id] !== undefined;
+    return {uploadedCount, totalBytes:shared ? drop.maxFileMb * mib : null, uploadedBytes:shared ? bytes[drop.id] || 0 : null};
+}
+
 export async function storePart(session, number, request, length) {
     if (length > 8 * mib) return session.uploadPart(number, request.body);
     const bytes = await request.arrayBuffer();
@@ -21,7 +28,10 @@ export async function receivePart(request, env, drop, action, objects, filename,
     if (action === "start") {
         const {size} = await request.json();
         if (!Number.isSafeInteger(size) || size <= 0 || size > drop.maxFileMb * mib) return reply({error:"文件超出此链接的单文件上限。"}, 413);
-        if (drop.maxFiles && (await objects.dropCounts(env))[drop.id] >= drop.maxFiles) return reply({error:"收件数量已满。"}, 410);
+        const {counts,bytes} = await objects.dropUsage(env);
+        const usage = inviteUsage(drop, counts, bytes);
+        if (usage.totalBytes !== null && size > usage.totalBytes - usage.uploadedBytes) return reply({error:"此链接剩余总容量不足。"},413);
+        if (drop.maxFiles && usage.uploadedCount >= drop.maxFiles) return reply({error:"收件数量已满。"}, 410);
         const id = crypto.randomUUID();
         const session = await env.FILES.createMultipartUpload("files/" + id, {customMetadata:{
             name:filename, size:String(size), folderId:drop.folderId || "", date:new Date().toISOString(),
@@ -56,10 +66,11 @@ export async function receivePart(request, env, drop, action, objects, filename,
     if (!object || object.size!==size) return reply({error:"无法确认文件大小。"},503);
     try {
         const [entry] = await objects.registerFiles(env,[{id,size,meta:object.customMetadata}],drop);
-        return reply({ok:true,name:entry.name,size,uploadedCount:entry.uploadedCount});
+        return reply({ok:true,name:entry.name,size,uploadedCount:entry.uploadedCount,uploadedBytes:entry.uploadedBytes});
     } catch (e) {
-        if (e.code!=="DROP_FULL") throw e;
+        if (!["DROP_FULL","DROP_BYTES"].includes(e.code)) throw e;
         await env.FILES.delete(objectKey);
+        if (e.code==="DROP_BYTES") return reply({error:"此链接剩余总容量不足。"},413);
         return reply({error:"收件数量已满。"},410);
     }
 }

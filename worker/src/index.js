@@ -1,4 +1,4 @@
-import {receivePart,maxFileMb as maxDropMb} from "./drop-parts.js";
+import {receivePart,inviteUsage,maxFileMb as maxDropMb} from "./drop-parts.js";
 import {objectStorage, serveObject, directUploadAvailable} from "./object-storage.js";
 
 const SESSION_TTL_REMEMBER = 7 * 24 * 60 * 60; // 7 days
@@ -522,8 +522,8 @@ export default {
         }
         if (changed) ctx.waitUntil(writeDropsIndex(env, active));
         if (active.some(d=>d.multipart)) {
-          const counts = await objects.dropCounts(env);
-          for (const d of active) if (d.multipart) d.uploadedCount = counts[d.id] || 0;
+          const {counts,bytes} = await objects.dropUsage(env);
+          for (const d of active) if (d.multipart) Object.assign(d,inviteUsage(d,counts,bytes));
         }
         return jsonResponse(request, env, { drops: active });
       }
@@ -557,7 +557,8 @@ export default {
           createdAt,
           expiresAt,
           maxFiles,
-          multipart: Boolean(env.FILES && maxFileMb > HARD_DROP_MAX_MB),
+          multipart: Boolean(env.FILES),
+          sharedBudget: Boolean(env.FILES),
           maxFileMb,
           uploadedCount: 0,
         };
@@ -595,6 +596,11 @@ export default {
         if (Date.parse(drop.expiresAt) <= Date.now()) {
           return jsonResponse(request, env, { error: "此收件链接已过期。" }, 410);
         }
+        let usage = {uploadedCount:drop.uploadedCount,totalBytes:null,uploadedBytes:null};
+        if (drop.multipart) {
+          const {counts,bytes} = await objects.dropUsage(env);
+          usage = inviteUsage(drop,counts,bytes);
+        }
         return jsonResponse(request, env, {
           title: drop.title,
           note: drop.note,
@@ -603,7 +609,7 @@ export default {
           maxFiles: drop.maxFiles,
           multipart: Boolean(drop.multipart),
           maxFileMb: drop.maxFileMb,
-          uploadedCount: drop.multipart ? (await objects.dropCounts(env))[drop.id] || 0 : drop.uploadedCount,
+          ...usage,
         });
       }
 
