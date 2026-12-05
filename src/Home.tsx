@@ -264,6 +264,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   const [removeList,setRemoveList]=useState<Entry[]|null>(null),[note,setNote]=useState<Note|null>(null),[batchLinks,setBatchLinks]=useState<ShareLinkItem[]|null>(null),[preview,setPreview]=useState<FilePreviewState|null>(null);
   const [dropManagerOpen,setDropManagerOpen]=useState(false),[drops,setDrops]=useState<DropRecord[]>([]),[dropsLoading,setDropsLoading]=useState(false),[dropCreating,setDropCreating]=useState(false),[dropRevokingId,setDropRevokingId]=useState("");
   const [dropTitle,setDropTitle]=useState(""),[dropNote,setDropNote]=useState(""),[dropFolderId,setDropFolderId]=useState(""),[dropHours,setDropHours]=useState(72),[dropMaxFiles,setDropMaxFiles]=useState(0),[dropMaxMb,setDropMaxMb]=useState(25),[dropError,setDropError]=useState("");
+  const previewAbort=useRef<AbortController|null>(null);
   const previewSeq=useRef(0),previewUrlRef=useRef("");
   const [editing,setEditing]=useState(false),[saving,setSaving]=useState(false),[batchBusy,setBatchBusy]=useState(false),[togglingId,setTogglingId]=useState("");
   const picker=useRef<HTMLInputElement>(null),catPickers=useRef<Record<string,HTMLInputElement|null>>({}),coverPicker=useRef<HTMLInputElement>(null),list=useRef<HTMLElement>(null),lock=useRef(false),seq=useRef(0),modal=useRef<HTMLDialogElement>(null);
@@ -426,6 +427,8 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   }
 
   const revokePreviewUrl=()=>{
+    previewAbort.current?.abort();
+    previewAbort.current=null;
     if(previewUrlRef.current){
       URL.revokeObjectURL(previewUrlRef.current);
       previewUrlRef.current="";
@@ -463,11 +466,13 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
         totalBytes:item.size||0,
       },
     });
+    const controller=new AbortController();
+    previewAbort.current=controller;
     try{
       const blob=await fetchFileBlob(item,ready,(p:TransferProgress)=>{
         if(token!==previewSeq.current)return;
         setPreview(curr=>curr&&curr.loading?{...curr,transfer:{...p,direction:"preview",label:"正在加载预览"}}:curr);
-      });
+      },controller.signal);
       if(token!==previewSeq.current)return;
       if(kind==="text"){
         const maxChars=400000;
@@ -488,9 +493,15 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
         setPreview({item,kind,loading:false,url,blob});
       }
     }catch(err){
-      if(token!==previewSeq.current)return;
+      if(controller.signal.aborted||token!==previewSeq.current)return;
       setPreview({item,kind,loading:false,error:(err as Error).message||"文件加载失败"});
+    }finally{
+      if(previewAbort.current===controller)previewAbort.current=null;
     }
+  }
+
+  function mediaPreviewFailed(url:string){
+    setPreview(curr=>curr?.url===url?{...curr,error:"浏览器无法显示此文件。可重试或下载原文件查看。"}:curr);
   }
 
   const openNote=useCallback(async(id:string)=>{
@@ -1891,18 +1902,19 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
                   <FileText size={28}/>
                   <strong>预览加载失败</strong>
                   <small>{preview.error}</small>
+                  <button className="btn" onClick={()=>openFilePreview(preview.item)}>重试预览</button>
                 </div>
               ):preview.kind==="pdf"&&preview.url?(
-                <iframe className="previewFrame" src={"./reader.html#blob="+encodeURIComponent(preview.url)} title={"预览 "+preview.item.name}/>
+                <iframe className="previewFrame" src={"./reader.html?v=preview2#blob="+encodeURIComponent(preview.url)} title={"预览 "+preview.item.name}/>
               ):preview.kind==="image"&&preview.url?(
-                <img className="previewImage" src={preview.url} alt={preview.item.name}/>
+                <img className="previewImage" key={preview.url} src={preview.url} onError={e=>mediaPreviewFailed(e.currentTarget.src)} alt={preview.item.name}/>
               ):preview.kind==="video"&&preview.url?(
-                <video className="previewVideo" src={preview.url} controls playsInline/>
+                <video className="previewVideo" key={preview.url} src={preview.url} onError={e=>mediaPreviewFailed(e.currentTarget.src)} controls playsInline/>
               ):preview.kind==="audio"&&preview.url?(
                 <div className="previewAudioWrap">
                   <Clapperboard size={34}/>
                   <strong>{preview.item.name}</strong>
-                  <audio className="previewAudio" src={preview.url} controls/>
+                  <audio className="previewAudio" key={preview.url} src={preview.url} onError={e=>mediaPreviewFailed(e.currentTarget.src)} controls/>
                 </div>
               ):preview.kind==="text"?(
                 <div className="previewTextWrap">
@@ -1925,7 +1937,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
             <div className="end previewFooter">
               {preview.url&&(
                 <a className="outline"
-                  href={preview.kind==="pdf"?"./reader.html#"+(preview.item.isPublic?"file="+encodeURIComponent(preview.item.id):"blob="+encodeURIComponent(preview.url)):preview.url}
+                  href={preview.kind==="pdf"?"./reader.html?v=preview2#"+(preview.item.isPublic?"file="+encodeURIComponent(preview.item.id)+"&name="+encodeURIComponent(preview.item.name):"blob="+encodeURIComponent(preview.url)):preview.url}
                   target={preview.kind==="pdf"&&preview.item.isPublic?"_self":"_blank"} rel="noreferrer">
                   <ExternalLink size={15}/>{preview.kind==="pdf"?"独立阅读":"新窗口打开"}
                 </a>

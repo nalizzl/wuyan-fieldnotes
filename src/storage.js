@@ -550,10 +550,10 @@ async function storageUploadRequest(path, method, body, extraHeaders = {}, onUpl
     }
 }
 
-async function readResponseBlobWithProgress(response, fallbackSize, itemName, onProgress) {
+async function readResponseBlobWithProgress(response, fallbackSize, itemName, onProgress, resetTimeout) {
     const headerLength = Number(response.headers?.get?.('Content-Length') || 0);
     const totalBytes = headerLength > 0 ? headerLength : Math.max(0, Number(fallbackSize) || 0);
-    if (!onProgress || !response.body || typeof response.body.getReader !== 'function') {
+    if (!response.body || typeof response.body.getReader !== 'function') {
         const blob = await response.blob();
         onProgress?.({
             direction: 'download',
@@ -575,6 +575,7 @@ async function readResponseBlobWithProgress(response, fallbackSize, itemName, on
         const {done, value} = await reader.read();
         if (done) break;
         if (value && value.byteLength) {
+            resetTimeout();
             chunks.push(value);
             loaded += value.byteLength;
             const knownTotal = totalBytes > 0 ? Math.max(totalBytes, loaded) : 0;
@@ -1135,28 +1136,59 @@ export function previewKindFor(name) {
     return 'unsupported';
 }
 
-export async function fetchFileBlob(item, authenticated = true, onProgress = undefined) {
-    let rawBlob;
+let lastFileOrigin;
+
+export async function fetchFileBlob(item, authenticated = true, onProgress = undefined, signal = undefined) {
+    const id = encodeURIComponent(item.id);
+    let path = '/api/public/files/' + id;
+    let headers;
+    let directUrl;
     if (authenticated && item.storage === 'r2' && authMode === 'worker') {
-        const response = await workerFetch('/api/storage/download/' + encodeURIComponent(item.id), {
-            headers:{Authorization:'Bearer ' + credential}, cache:'no-store', referrerPolicy:'no-referrer',
-        });
-        if (!response.ok) throw new Error('无法读取文件，请刷新后重试。');
-        rawBlob = await readResponseBlobWithProgress(response, item.size, item.name, onProgress);
+        path = '/api/storage/download/' + id;
+        headers = {Authorization: 'Bearer ' + credential};
     } else if (authenticated && item.storage === 'r2' && !item.isPublic) {
         throw new Error('请使用云端密码登录以读取私密 R2 文件。');
     } else if (authenticated && credential && item.sha) {
-        const path = privateRepo + '/git/blobs/' + item.sha;
-        const headers = {Authorization: 'Bearer ' + credential, Accept: 'application/vnd.github.raw+json'};
-        const init = {method: 'GET', headers, cache: 'no-store', referrerPolicy: 'no-referrer'};
-        const response = authMode === 'worker'
-            ? await workerFetch('/api/gh/' + path, init)
-            : await fetch(apiRoot + path, init);
-        if (!response.ok) throw new Error('读取文件失败（' + response.status + '）。');
-        rawBlob = await readResponseBlobWithProgress(response, item.size, item.name, onProgress);
-    } else {
-        const response = await publicResponse('files/' + encodeURIComponent(item.id));
-        rawBlob = await readResponseBlobWithProgress(response, item.size, item.name, onProgress);
+        const gitPath = privateRepo + '/git/blobs/' + item.sha;
+        headers = {Authorization: 'Bearer ' + credential, Accept: 'application/vnd.github.raw+json'};
+        if (authMode === 'worker') path = '/api/gh/' + gitPath;
+        else directUrl = apiRoot + gitPath;
+    }
+    const origins = lastFileOrigin ? [lastFileOrigin, ...workerOrigins.filter(o => o !== lastFileOrigin)] : workerOrigins;
+    const urls = directUrl ? [directUrl] : origins.map(origin => origin + path);
+    let rawBlob;
+    for (const url of urls) {
+        const controller = new AbortController();
+        const cancel = () => controller.abort();
+        if (signal?.aborted) throw new DOMException('预览已关闭。', 'AbortError');
+        signal?.addEventListener('abort', cancel, {once: true});
+        let timer;
+        const resetTimeout = () => {
+            clearTimeout(timer);
+            timer = setTimeout(cancel, 15000);
+        };
+        try {
+            resetTimeout();
+            const response = await fetch(url, {headers, cache: 'no-store', referrerPolicy: 'no-referrer', signal: controller.signal});
+            if (!response.ok) {
+                const message = response.status === 404 ? '此文件已转为私密或已删除。'
+                    : [401, 403].includes(response.status) ? '当前没有读取权限，请确认登录状态。' : '暂时无法读取文件，请重试。';
+                throw Object.assign(new Error(message), {status: response.status});
+            }
+            resetTimeout();
+            rawBlob = await readResponseBlobWithProgress(response, item.size, item.name, onProgress, resetTimeout);
+            if (item.size > 0 && rawBlob.size !== Number(item.size)) throw new Error('文件接收不完整，请重试。');
+            if (!directUrl) lastFileOrigin = new URL(url).origin;
+            break;
+        } catch (error) {
+            if (signal?.aborted) throw new DOMException('预览已关闭。', 'AbortError');
+            if (error.status && error.status < 500 && error.status !== 408) throw error;
+            if (url === urls[urls.length - 1]) throw new Error('文件传输中断或服务暂时不可用，请重试。');
+        } finally {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', cancel);
+            controller.abort();
+        }
     }
     const ext = (item.name && item.name.includes('.') ? item.name.split('.').pop() || '' : '').toLowerCase();
     const mime = MIME_BY_EXT[ext] || rawBlob.type || 'application/octet-stream';

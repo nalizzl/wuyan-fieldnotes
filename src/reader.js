@@ -1,15 +1,17 @@
 import { getDocument, GlobalWorkerOptions } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { readPublicCatalog, fetchFileBlob } from "./storage.js";
+import { fetchFileBlob } from "./storage.js";
 
 GlobalWorkerOptions.workerSrc = new URL("./pdf-assets/worker.js", location.href).href;
 const status = document.querySelector("#status");
 const prev = document.querySelector("#prev");
 const next = document.querySelector("#next");
+const retry = document.querySelector("#retry");
 const canvas = document.querySelector("canvas");
 let pdf;
 let current = 0;
 
 async function render(number) {
+    retry.hidden = true;
     prev.disabled = next.disabled = true;
     status.textContent = "正在绘制第 " + number + " 页…";
     try {
@@ -28,6 +30,7 @@ async function render(number) {
         window.scrollTo(0, 0);
         page.cleanup();
     } catch {
+        retry.hidden = false;
         canvas.hidden = true;
         status.textContent = "此页无法显示，请下载原文件查看。";
         current = number;
@@ -45,11 +48,11 @@ async function openReader() {
         if (!response.ok) throw new Error();
         blob = await response.blob();
     } else {
-        const catalog = await readPublicCatalog();
-        const file = catalog.files.find(item => item.id === args.get("file"));
-        if (!file) throw new Error();
-        document.title = file.name;
-        blob = await fetchFileBlob(file, false);
+        const id = args.get("file");
+        if (!id || !/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("阅读链接无效。");
+        const name = args.get("name") || "document.pdf";
+        if (args.has("name")) document.title = name;
+        blob = await fetchFileBlob({id, name}, false);
     }
     pdf = await getDocument({ data: new Uint8Array(await blob.arrayBuffer()), isEvalSupported: false,
         cMapUrl: new URL("./pdf-assets/cmaps/", location.href).href, cMapPacked: true, standardFontDataUrl: new URL("./pdf-assets/standard_fonts/", location.href).href }).promise;
@@ -57,4 +60,15 @@ async function openReader() {
 }
 prev.onclick = () => render(current - 1);
 next.onclick = () => render(current + 1);
-openReader().catch(() => { status.textContent = "无法打开 PDF，请返回后下载原文件。"; });
+async function load() {
+    retry.hidden = true;
+    status.textContent = "正在打开 PDF…";
+    try {
+        await openReader();
+    } catch (error) {
+        status.textContent = "无法打开 PDF。" + (error.message?.match(/[一-鿿]/) ? error.message : "请重试或下载原文件查看。");
+        retry.hidden = false;
+    }
+}
+retry.onclick = () => pdf ? render(current) : load();
+load();
