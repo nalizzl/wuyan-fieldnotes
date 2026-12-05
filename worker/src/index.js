@@ -1,3 +1,4 @@
+import {receivePart,maxFileMb as maxDropMb} from "./drop-parts.js";
 import {objectStorage, serveObject, directUploadAvailable} from "./object-storage.js";
 
 const SESSION_TTL_REMEMBER = 7 * 24 * 60 * 60; // 7 days
@@ -425,6 +426,10 @@ export default {
           }
         }
         if (changed) ctx.waitUntil(writeDropsIndex(env, active));
+        if (active.some(d=>d.multipart)) {
+          const counts = await objects.dropCounts(env);
+          for (const d of active) if (d.multipart) d.uploadedCount = counts[d.id] || 0;
+        }
         return jsonResponse(request, env, { drops: active });
       }
 
@@ -439,7 +444,7 @@ export default {
         const folderName = String(body?.folderName || "").trim().slice(0, 80);
         const expiresInHours = Math.min(24 * 30, Math.max(1, Number(body?.expiresInHours) || 72));
         const maxFiles = Math.min(500, Math.max(0, Math.floor(Number(body?.maxFiles) || 0)));
-        const maxFileMb = Math.min(HARD_DROP_MAX_MB, Math.max(1, Math.floor(Number(body?.maxFileMb) || 25)));
+        const maxFileMb = Math.min(env.FILES ? maxDropMb : HARD_DROP_MAX_MB, Math.max(1, Math.floor(Number(body?.maxFileMb) || 25)));
 
         const id = crypto.randomUUID();
         const token = "drop_" + randomHex(18);
@@ -457,6 +462,7 @@ export default {
           createdAt,
           expiresAt,
           maxFiles,
+          multipart: Boolean(env.FILES && maxFileMb > HARD_DROP_MAX_MB),
           maxFileMb,
           uploadedCount: 0,
         };
@@ -500,11 +506,27 @@ export default {
           folderName: drop.folderName,
           expiresAt: drop.expiresAt,
           maxFiles: drop.maxFiles,
+          multipart: Boolean(drop.multipart),
           maxFileMb: drop.maxFileMb,
-          uploadedCount: drop.uploadedCount,
+          uploadedCount: drop.multipart ? (await objects.dropCounts(env))[drop.id] || 0 : drop.uploadedCount,
         });
       }
 
+      const partRoute = /^\/api\/drop\/(drop_[a-f0-9]{36})\/(start|part|complete|abort)$/.exec(path);
+      if (partRoute && request.method === "POST") {
+        const raw = await env.WUYAN_KV.get("drop:" + partRoute[1]);
+        const drop = raw && JSON.parse(raw);
+        if (!drop || Date.parse(drop.expiresAt) <= Date.now()) return jsonResponse(request,env,{error:"收件链接已失效。"},410);
+        if (partRoute[2] === "start") {
+          const key = "rl:drop:" + (request.headers.get("CF-Connecting-IP") || "unknown");
+          const rate = await checkRateLimit(env,key,DROP_RL_MAX,DROP_RL_WINDOW);
+          if (!rate.allowed) return jsonResponse(request,env,{error:"上传过于频繁，请稍后重试。"},429);
+          await bumpRateLimit(env,key,rate.count,DROP_RL_WINDOW);
+        }
+        return await receivePart(request,env,drop,partRoute[2],objects,
+          sanitizeFilename(request.headers.get("X-File-Name"),request.headers.get("X-Sender-Name")),
+          (body,status)=>jsonResponse(request,env,body,status));
+      }
       const dropUploadMatch = path.match(/^\/api\/drop\/(drop_[a-f0-9]+)\/upload$/);
       if (dropUploadMatch && request.method === "POST") {
         if (!env.GITHUB_PAT) {
@@ -529,6 +551,7 @@ export default {
           return jsonResponse(request, env, { error: "此收件链接已达到最大接收文件数上限。" }, 410);
         }
 
+        if (drop.multipart) return jsonResponse(request,env,{error:"请刷新收件页以使用分片上传。"},400);
         const maxBytes = Math.min(drop.maxFileMb || HARD_DROP_MAX_MB, HARD_DROP_MAX_MB) * 1024 * 1024;
         const clHeader = Number(request.headers.get("Content-Length") || 0);
         if (clHeader > maxBytes) {
@@ -578,7 +601,7 @@ export default {
       return jsonResponse(request, env, { error: "Not found" }, 404);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      console.error(JSON.stringify({ event: "unhandled_error", path, method: request.method, error: message }));
+      console.error(JSON.stringify({ event: "unhandled_error", path: path.replace(/drop_[a-f0-9]+/g,"[invite]"), method: request.method, error: message }));
       return jsonResponse(request, env, { error: "服务端处理失败，请稍后重试。" }, 500);
     }
   },

@@ -1,3 +1,4 @@
+import {maxFileMb, chunkSize, storePart} from "./drop-parts.js";
 import {AwsV4Signer} from "aws4fetch";
 
 const partBytes = 8 * 1024 * 1024;
@@ -65,7 +66,7 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
     }
   }
 
-  function registerFiles(env, files) {
+  function registerFiles(env, files, drop) {
     return editCatalog(env, catalog => {
       const existing = new Map(catalog.files.map(item => [item.id, item]));
       const folders = new Set(catalog.folders?.map(folder => folder.id));
@@ -75,11 +76,17 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
         if (!meta || size !== Number(meta.size)) throw new Error("Object size mismatch");
         const folderId = folders.has(meta.folderId) ? meta.folderId : "";
         const item = {id, storage: "r2", size, name: meta.name, date: meta.date, folderId, isPublic: false};
+        if (drop) {
+          catalog.dropCounts ||= {};
+          const count = catalog.dropCounts[drop.id] || 0;
+          if (drop.maxFiles && count >= drop.maxFiles) throw Object.assign(new Error("Drop full"), {code:"DROP_FULL"});
+          catalog.dropCounts[drop.id] = count + 1;
+        }
         catalog.files.push(item);
         changed = true;
         return item;
       });
-      return {changed, value: entries};
+      return {changed, value: drop ? entries.map(item=>({...item,uploadedCount:catalog.dropCounts[drop.id]})) : entries};
     });
   }
 
@@ -151,12 +158,12 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
     }
     if (path === "uploads" && request.method === "POST") {
       const {name, size, folderId} = await request.json();
-      if (!Number.isSafeInteger(size) || size < 0 || size > partBytes * maxParts || typeof name !== "string" || !name.trim() || name.length > 255 || (folderId && (typeof folderId !== "string" || folderId.length > 128))) return reply({error: "文件大小或名称无效。"}, 400);
+      if (!Number.isSafeInteger(size) || size < 0 || size > maxFileMb * 1024 * 1024 || typeof name !== "string" || !name.trim() || name.length > 255 || (folderId && (typeof folderId !== "string" || folderId.length > 128))) return reply({error: "文件大小或名称无效。"}, 400);
       const id = crypto.randomUUID();
       const customMetadata = {name, size: String(size), folderId: folderId || "", date: new Date().toISOString()};
       if (!size) return reply({entry: await register(env, id, await env.FILES.put(key(id), "", {customMetadata}), customMetadata)});
       const {uploadId} = await env.FILES.createMultipartUpload(key(id), {customMetadata});
-      return reply({id, uploadId, partBytes});
+      return reply({id, uploadId, partBytes:chunkSize(size)});
     }
     const upload = /^uploads\/([\da-f-]+)\/(part|sign-part|complete|abort)$/.exec(path);
     if (upload && uuid.test(upload[1])) {
@@ -167,7 +174,7 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
         if (!directUploadAvailable(env)) return reply({error:"直传签名尚未配置。"}, 503);
         const {number, size} = await request.json();
         if (!Number.isSafeInteger(number) || number < 1 || number > maxParts ||
-            !Number.isSafeInteger(size) || size < 1 || size > partBytes) return reply({error:"分片无效。"}, 400);
+            !Number.isSafeInteger(size) || size < 1 || size > 64 * 1024 * 1024) return reply({error:"分片无效。"}, 400);
         const target = new URL("https://" + env.R2_ACCOUNT_ID + ".r2.cloudflarestorage.com/" + env.R2_BUCKET_NAME + "/" + key(id));
         target.search = new URLSearchParams({uploadId, partNumber:String(number), "X-Amz-Expires":"300"});
         const signer = new AwsV4Signer({url:target, method:"PUT", service:"s3", region:"auto", signQuery:true,
@@ -179,10 +186,8 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
       if (action === "part" && request.method === "PUT") {
         const number = Number(request.headers.get("X-Upload-Part") || url.searchParams.get("part"));
         const len = Number(request.headers.get("Content-Length"));
-        if (!Number.isInteger(number) || number < 1 || number > maxParts || len <= 0 || len > partBytes || !request.body) return reply({error:"分片大小无效。"}, 400);
-        const bytes = await request.arrayBuffer();
-        if (bytes.byteLength !== len || bytes.byteLength > partBytes) return reply({error:"分片长度不一致。"}, 400);
-        return reply(await session.uploadPart(number, bytes));
+        if (!Number.isInteger(number) || number < 1 || number > maxParts || len <= 0 || len > 64 * 1024 * 1024 || !request.body) return reply({error:"分片大小无效。"}, 400);
+        return reply(await storePart(session,number,request,len));
       }
       if (action === "complete" && request.method === "POST") {
         const {parts} = await request.json();
@@ -216,5 +221,5 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
     }
     return reply({}, 404);
   }
-  return {handle, saveDrop};
+  return {handle, saveDrop, registerFiles, dropCounts:env=>editCatalog(env,c=>({value:c.dropCounts || {}}))};
 }

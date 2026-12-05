@@ -12,6 +12,7 @@ type DropMeta = {
   note: string;
   expiresAt: string;
   maxFiles: number;
+  multipart?: boolean;
   maxFileMb: number;
   uploadedCount: number;
 };
@@ -137,7 +138,7 @@ export default function DropPage({token}: {token: string}) {
                 : r
             )
           );
-        });
+        }, meta.multipart);
         currentCount = typeof res.uploadedCount === "number" ? res.uploadedCount : currentCount + 1;
         setMeta((curr) => (curr ? {...curr, uploadedCount: currentCount} : curr));
         setRecords((prev) =>
@@ -197,7 +198,7 @@ export default function DropPage({token}: {token: string}) {
                     <FileUp size={13}/>
                     {remaining !== null ? `剩余可传 ${remaining} / ${meta.maxFiles} 份` : `已接收 ${meta.uploadedCount} 份`}
                   </span>
-                  <span className="dropMetaChip"><ShieldCheck size={13}/>单文件 ≤ {meta.maxFileMb} MB</span>
+                  <span className="dropMetaChip"><ShieldCheck size={13}/>单文件 ≤ {meta.maxFileMb % 1024 === 0 ? (meta.maxFileMb / 1024)+" GiB" : meta.maxFileMb+" MiB"}</span>
                 </div>
               </div>
 

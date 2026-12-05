@@ -293,7 +293,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   const [downloadingId,setDownloadingId]=useState("");
   const [removeList,setRemoveList]=useState<Entry[]|null>(null),[note,setNote]=useState<Note|null>(null),[batchLinks,setBatchLinks]=useState<ShareLinkItem[]|null>(null),[preview,setPreview]=useState<FilePreviewState|null>(null);
   const [dropManagerOpen,setDropManagerOpen]=useState(false),[drops,setDrops]=useState<DropRecord[]>([]),[dropsLoading,setDropsLoading]=useState(false),[dropCreating,setDropCreating]=useState(false),[dropRevokingId,setDropRevokingId]=useState("");
-  const [dropTitle,setDropTitle]=useState(""),[dropNote,setDropNote]=useState(""),[dropFolderId,setDropFolderId]=useState(""),[dropHours,setDropHours]=useState(72),[dropMaxFiles,setDropMaxFiles]=useState(0),[dropMaxMb,setDropMaxMb]=useState(25),[dropError,setDropError]=useState("");
+  const [dropTitle,setDropTitle]=useState(""),[dropNote,setDropNote]=useState(""),[dropFolderId,setDropFolderId]=useState(""),[dropHours,setDropHours]=useState(72),[dropMaxFiles,setDropMaxFiles]=useState(0),[dropMaxMb,setDropMaxMb]=useState(640000),[dropError,setDropError]=useState("");
   const previewAbort=useRef<AbortController|null>(null);
   const previewSeq=useRef(0),previewUrlRef=useRef("");
   const [editing,setEditing]=useState(false),[saving,setSaving]=useState(false),[batchBusy,setBatchBusy]=useState(false),[togglingId,setTogglingId]=useState("");
@@ -1841,8 +1841,11 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
                   <label>
                     单文件上限
                     <select disabled={dropCreating} value={dropMaxMb} onChange={e=>setDropMaxMb(Number(e.target.value))}>
-                      <option value={10}>10 MB</option>
-                      <option value={25}>25 MB</option>
+                      <option value={10}>10 MiB</option>
+                      <option value={25}>25 MiB</option>
+                      <option value={1024}>1 GiB</option>
+                      <option value={10240}>10 GiB</option>
+                      <option value={640000}>仓库上限（625 GiB）</option>
                     </select>
                   </label>
                 </div>
@@ -1883,7 +1886,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
                             <span>·</span>
                             <span>{d.maxFiles>0?`已收 ${d.uploadedCount} / ${d.maxFiles} 份`:`已收 ${d.uploadedCount} 份`}</span>
                             <span>·</span>
-                            <span>≤ {d.maxFileMb} MB</span>
+                            <span>≤ {d.maxFileMb % 1024 === 0 ? (d.maxFileMb / 1024)+" GiB" : d.maxFileMb+" MiB"}</span>
                           </div>
                           <div className="dropItemActions">
                             <button
