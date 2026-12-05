@@ -5,7 +5,7 @@ import {
   Image as ImageIcon,Clapperboard,Package,Upload,Search,Download,
   Trash2,X,Plus,AlignLeft,CloudUpload,RefreshCw,NotebookPen,
   ChevronDown,Folder as FolderIcon,FolderPlus,FolderInput,ChevronRight,
-  ImagePlus,RotateCcw,Maximize2,Minimize2,SlidersHorizontal,Share2,Check,Link2,Copy,Eye,ExternalLink,Inbox,Clock,Snowflake
+  ImagePlus,RotateCcw,Maximize2,Minimize2,ZoomIn,ZoomOut,SlidersHorizontal,Share2,Check,Link2,Copy,Eye,ExternalLink,Inbox,Clock,Snowflake
 } from "lucide-react";
 
 import SnowScene from "./SnowScene";
@@ -75,6 +75,12 @@ const types=[
 ];
 const typeOf=(s:string)=>{const ext=s.includes(".")?s.split(".").pop()||"":"";return types.find(t=>t.ext.test(ext))!};
 const limitForPreview=64*1024*1024;
+const imageZoomSteps=[
+  {label:"适应",cls:"zoom-fit"},
+  {label:"150%",cls:"zoom-150"},
+  {label:"225%",cls:"zoom-225"},
+  {label:"300%",cls:"zoom-300"},
+] as const;
 const sizeText=(n:number)=>{if(n<1024)return n+" B";const i=Math.min(4,Math.floor(Math.log(n)/Math.log(1024)));return (n/1024**i).toFixed(i===1?0:1)+" "+["B","KB","MB","GB","TB"][i]};
 const speedText=(bps?:number)=>{if(!bps||bps<=0||!Number.isFinite(bps))return "";return sizeText(bps)+"/s"};
 const etaText=(sec?:number)=>{
@@ -292,6 +298,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   const [taskTransfer,setTaskTransfer]=useState<TransferProgress|null>(null),[notice,setNotice]=useState(""),[drag,setDrag]=useState(false);
   const [downloadingId,setDownloadingId]=useState("");
   const [removeList,setRemoveList]=useState<Entry[]|null>(null),[note,setNote]=useState<Note|null>(null),[batchLinks,setBatchLinks]=useState<ShareLinkItem[]|null>(null),[preview,setPreview]=useState<FilePreviewState|null>(null);
+  const [imageFull,setImageFull]=useState(false),[imageZoom,setImageZoom]=useState(0);
   const [dropManagerOpen,setDropManagerOpen]=useState(false),[drops,setDrops]=useState<DropRecord[]>([]),[dropsLoading,setDropsLoading]=useState(false),[dropCreating,setDropCreating]=useState(false),[dropRevokingId,setDropRevokingId]=useState("");
   const [dropTitle,setDropTitle]=useState(""),[dropNote,setDropNote]=useState(""),[dropFolderId,setDropFolderId]=useState(""),[dropHours,setDropHours]=useState(72),[dropMaxFiles,setDropMaxFiles]=useState(0),[dropMaxMb,setDropMaxMb]=useState(640000),[dropError,setDropError]=useState("");
   const previewAbort=useRef<AbortController|null>(null);
@@ -471,6 +478,8 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     const token=++previewSeq.current;
     const kind=previewKindFor(item.name) as PreviewKind;
     revokePreviewUrl();
+    setImageFull(false);
+    setImageZoom(0);
     setNote(null);
     setRemoveList(null);
     setBatchLinks(null);
@@ -614,7 +623,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     }else{
       setSection("files");setFolderId("");setRouteNoteId("");
     }
-    setSelected([]);lastClickedId.current="";setFolderAction(null);setQ("");setCat("");previewSeq.current++;revokePreviewUrl();setPreview(null);setNote(null);setRemoveList(null);setBatchLinks(null);setDropManagerOpen(false);
+    setSelected([]);lastClickedId.current="";setFolderAction(null);setQ("");setCat("");previewSeq.current++;revokePreviewUrl();setImageFull(false);setImageZoom(0);setPreview(null);setNote(null);setRemoveList(null);setBatchLinks(null);setDropManagerOpen(false);
   },[ready]);
 
   useEffect(()=>{
@@ -657,7 +666,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     else if(!modalOpen)modal.current?.close();
   },[modalOpen]);
 
-  const closeModal=()=>{previewSeq.current++;revokePreviewUrl();setPreview(null);setNote(null);setRemoveList(null);setBatchLinks(null);setDropManagerOpen(false)};
+  const closeModal=()=>{previewSeq.current++;revokePreviewUrl();setImageFull(false);setImageZoom(0);setPreview(null);setNote(null);setRemoveList(null);setBatchLinks(null);setDropManagerOpen(false)};
 
   async function refreshDrops(){
     if(authMode!=="worker")return;
@@ -677,6 +686,8 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     if(!ready){onLogin();return;}
     previewSeq.current++;
     revokePreviewUrl();
+    setImageFull(false);
+    setImageZoom(0);
     setPreview(null);
     setNote(null);
     setRemoveList(null);
@@ -948,8 +959,14 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   const selectedShown=selectedEntries.map(x=>x.id);
   const selectedPrivateCount=selectedEntries.filter(x=>!x.isPublic).length;
   const selectedPublicCount=selectedEntries.filter(x=>x.isPublic).length;
-  const publicCount=items.filter(x=>x.isPublic).length;
-  const privateCount=items.length-publicCount;
+  const needle=q.trim().toLocaleLowerCase();
+  const scopedItems=items
+    .filter(x=>!folderId||(x.folderId||"")===folderId)
+    .filter(x=>(!cloud||!category||typeOf(x.name).name===category)&&(!needle||x.name.toLocaleLowerCase().includes(needle)));
+  const totalCount=scopedItems.length;
+  const publicCount=scopedItems.filter(x=>x.isPublic).length;
+  const privateCount=totalCount-publicCount;
+  const imageStageOpen=Boolean(imageFull&&preview&&preview.kind==="image"&&preview.url&&!preview.loading&&!preview.error);
 
   function toggleRowSelect(id:string,checked:boolean,shiftKey:boolean){
     if(shiftKey&&lastClickedId.current){
@@ -1393,7 +1410,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
             {!cloud&&storagePill}
             {ready&&(
               <div className="visTabs" role="group" aria-label="可见性筛选">
-                <button type="button" className={visFilter==="all"?"active":""} onClick={()=>chooseVisibility("all")}>全部 {loaded?items.length:""}</button>
+                <button type="button" className={visFilter==="all"?"active":""} onClick={()=>chooseVisibility("all")}>全部 {loaded?totalCount:""}</button>
                 <button type="button" className={visFilter==="private"?"active":""} onClick={()=>chooseVisibility("private")}>私密 {loaded?privateCount:""}</button>
                 <button type="button" className={visFilter==="public"?"active":""} onClick={()=>chooseVisibility("public")}>公开 {loaded?publicCount:""}</button>
               </div>
@@ -1717,7 +1734,94 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
         onDelete={deleteFolder}
       />
     )}
-    <dialog ref={modal} className={preview?"previewDialog":dropManagerOpen?"dropManagerDialog":""} onCancel={e=>{if(saving||dropCreating){e.preventDefault();return}closeModal()}}>
+    <dialog
+      ref={modal}
+      className={preview?("previewDialog"+(imageStageOpen?" isImageFull":"")):dropManagerOpen?"dropManagerDialog":""}
+      onCancel={e=>{
+        if(saving||dropCreating){e.preventDefault();return}
+        if(imageStageOpen){e.preventDefault();setImageFull(false);setImageZoom(0);return}
+        closeModal();
+      }}
+    >
+      {imageStageOpen&&preview&&preview.url?(
+        <div className="imageFullShell">
+          <div className="imageFullBar">
+            <button
+              type="button"
+              className="imageFullBtn"
+              onClick={()=>{setImageFull(false);setImageZoom(0)}}
+              aria-label="返回预览"
+            >
+              <Minimize2 size={16}/><span>返回</span>
+            </button>
+            <div className="imageFullTitle" title={preview.item.name}>{preview.item.name}</div>
+            <div className="imageFullActions">
+              <button
+                type="button"
+                className="imageFullBtn iconOnly"
+                aria-label="下载原文件"
+                title="下载原文件"
+                disabled={!preview.blob&&(Boolean(downloadingId)||batchBusy)}
+                onClick={()=>{
+                  if(preview.blob)saveBlobLocally(preview.blob,preview.item.name);
+                  else handleDownloadFile(preview.item);
+                }}
+              >
+                <Download size={16}/>
+              </button>
+              <button
+                type="button"
+                className="imageFullBtn iconOnly"
+                aria-label="关闭"
+                title="关闭"
+                onClick={closeModal}
+              >
+                <X size={17}/>
+              </button>
+            </div>
+          </div>
+          <div
+            className={"imageFullStage "+(imageZoom>0?"isZoomed":"isFit")}
+            onClick={e=>{if(e.target===e.currentTarget&&imageZoom===0){setImageFull(false);setImageZoom(0)}}}
+          >
+            <img
+              className={"imageFullImg "+imageZoomSteps[imageZoom].cls}
+              src={preview.url}
+              alt={preview.item.name}
+              onDoubleClick={()=>setImageZoom(z=>z===0?2:0)}
+              onError={e=>{setImageFull(false);setImageZoom(0);mediaPreviewFailed(e.currentTarget.src)}}
+            />
+          </div>
+          <div className="imageFullDock" role="group" aria-label="图片缩放控制">
+            <button
+              type="button"
+              className="imageFullDockBtn"
+              disabled={imageZoom<=0}
+              aria-label="缩小"
+              onClick={()=>setImageZoom(z=>Math.max(0,z-1))}
+            >
+              <ZoomOut size={16}/>
+            </button>
+            <button
+              type="button"
+              className="imageFullZoomLabel"
+              aria-label="重置为适应屏幕"
+              onClick={()=>setImageZoom(0)}
+            >
+              {imageZoomSteps[imageZoom].label}
+            </button>
+            <button
+              type="button"
+              className="imageFullDockBtn"
+              disabled={imageZoom>=imageZoomSteps.length-1}
+              aria-label="放大"
+              onClick={()=>setImageZoom(z=>Math.min(imageZoomSteps.length-1,z+1))}
+            >
+              <ZoomIn size={16}/>
+            </button>
+          </div>
+        </div>
+      ):(
       <div className={"dialogInner"+(preview?" previewDialogInner":"")}>
         <div className="dialogTop">
           <div className="dialogTitleWrap">
@@ -1954,7 +2058,15 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
               ):preview.kind==="pdf"&&preview.url?(
                 <PdfPreview key={preview.url} url={preview.url} name={preview.item.name}/>
               ):preview.kind==="image"&&preview.url?(
-                <img className="previewImage" key={preview.url} src={preview.url} onError={e=>mediaPreviewFailed(e.currentTarget.src)} alt={preview.item.name}/>
+                <button
+                  type="button"
+                  className="previewImageTrigger"
+                  onClick={()=>{setImageZoom(0);setImageFull(true)}}
+                  aria-label="独立全屏查看图片"
+                  title="点击独立全屏查看"
+                >
+                  <img className="previewImage" key={preview.url} src={preview.url} onError={e=>mediaPreviewFailed(e.currentTarget.src)} alt={preview.item.name}/>
+                </button>
               ):preview.kind==="video"&&preview.url?(
                 <video className="previewVideo" key={preview.url} src={preview.url} onError={e=>mediaPreviewFailed(e.currentTarget.src)} controls playsInline/>
               ):preview.kind==="audio"&&preview.url?(
@@ -1982,12 +2094,21 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
               </div>
             )}
             <div className="end previewFooter">
-              {preview.url&&(
+              {preview.url&&preview.kind==="pdf"&&(
                 <a className="outline"
-                  href={preview.kind==="pdf"?"./reader.html?v=dual1#"+(preview.item.isPublic?"file="+encodeURIComponent(preview.item.id)+"&name="+encodeURIComponent(preview.item.name):"blob="+encodeURIComponent(preview.url)):preview.url}
-                  target={preview.kind==="pdf"&&preview.item.isPublic?"_self":"_blank"} rel="noreferrer">
-                  <ExternalLink size={15}/>{preview.kind==="pdf"?"独立阅读":"新窗口打开"}
+                  href={"./reader.html?v=dual1#"+(preview.item.isPublic?"file="+encodeURIComponent(preview.item.id)+"&name="+encodeURIComponent(preview.item.name):"blob="+encodeURIComponent(preview.url))}
+                  target={preview.item.isPublic?"_self":"_blank"} rel="noreferrer">
+                  <ExternalLink size={15}/>独立阅读
                 </a>
+              )}
+              {preview.url&&preview.kind==="image"&&(
+                <button
+                  type="button"
+                  className="outline"
+                  onClick={()=>{setImageZoom(0);setImageFull(true)}}
+                >
+                  <Maximize2 size={15}/>独立查看
+                </button>
               )}
               {preview.item.isPublic&&(
                 <button
@@ -2114,6 +2235,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
           </>
         ))}
       </div>
+      )}
     </dialog>
   </>;
 }
