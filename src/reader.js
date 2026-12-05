@@ -1,7 +1,7 @@
 import { getDocument, GlobalWorkerOptions } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { fetchFileBlob } from "./storage.js";
 
-GlobalWorkerOptions.workerSrc = new URL("./pdf-assets/worker.js", location.href).href;
+GlobalWorkerOptions.workerSrc = globalThis.wuyanPdfWorkerUrl || new URL("./pdf-assets/worker.js", location.href).href;
 const status = document.querySelector("#status");
 const prev = document.querySelector("#prev");
 const next = document.querySelector("#next");

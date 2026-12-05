@@ -272,7 +272,7 @@ function PdfPreview({url,name}:{url:string,name:string}){
     };
   },[attempt]);
   return <>
-    <iframe key={attempt} ref={frame} className="previewFrame" src={"./reader.html?v=preview3#blob="+encodeURIComponent(url)} title={"预览 "+name}/>
+    <iframe key={attempt} ref={frame} className="previewFrame" src={"./reader.html?v=dual1#blob="+encodeURIComponent(url)} title={"预览 "+name}/>
     {state!=="ready"&&<div className="previewFallback readerStatus" role="status">
       <strong>{state==="slow"?"阅读器打开较慢":"文件已接收，正在打开 PDF…"}</strong>
       {state==="slow"&&<>
@@ -1966,7 +1966,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
             <div className="end previewFooter">
               {preview.url&&(
                 <a className="outline"
-                  href={preview.kind==="pdf"?"./reader.html?v=preview3#"+(preview.item.isPublic?"file="+encodeURIComponent(preview.item.id)+"&name="+encodeURIComponent(preview.item.name):"blob="+encodeURIComponent(preview.url)):preview.url}
+                  href={preview.kind==="pdf"?"./reader.html?v=dual1#"+(preview.item.isPublic?"file="+encodeURIComponent(preview.item.id)+"&name="+encodeURIComponent(preview.item.name):"blob="+encodeURIComponent(preview.url)):preview.url}
                   target={preview.kind==="pdf"&&preview.item.isPublic?"_self":"_blank"} rel="noreferrer">
                   <ExternalLink size={15}/>{preview.kind==="pdf"?"独立阅读":"新窗口打开"}
                 </a>
