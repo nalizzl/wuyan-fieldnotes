@@ -1350,6 +1350,20 @@ export async function downloadBatch(kind, items, authenticated = true, onProgres
     return failed;
 }
 
+export async function readR2Usage(fresh = false) {
+    if (authMode !== 'worker' || !credential) {
+        throw new Error('请使用云端密码登录后查看 R2 额度。');
+    }
+    const res = await workerFetch('/api/storage/usage' + (fresh ? '?fresh=1' : ''), {
+        headers: {Authorization: 'Bearer ' + credential},
+        cache: 'no-store',
+        referrerPolicy: 'no-referrer',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `读取 R2 额度失败（${res.status}）。`);
+    return data;
+}
+
 export async function share(kind, item) {
     if (item.isPublic) {
         return getPublicUrl(kind, item);

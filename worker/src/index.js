@@ -291,6 +291,7 @@ export default {
           ok: true,
           objectStorage: Boolean(env.FILES),
           directUploads: directUploadAvailable(env),
+          analyticsConfigured: Boolean(env.CF_ANALYTICS_TOKEN),
           configured: Boolean(env.GITHUB_PAT && env.LOGIN_PASSWORD),
         });
       }

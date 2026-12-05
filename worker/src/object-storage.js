@@ -1,4 +1,5 @@
 import {maxFileMb, chunkSize, storePart} from "./drop-parts.js";
+import {getR2UsageReport} from "./r2-usage.js";
 import {AwsV4Signer} from "aws4fetch";
 
 const partBytes = 8 * 1024 * 1024;
@@ -118,6 +119,10 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
       authRequest = new Request(request.url, {headers: {Authorization: "Bearer " + form.get("session")}});
     }
     if (!await requireOwnerSession(authRequest, env)) return reply({error: "请使用云端密码重新登录。"}, 401);
+    if (path === "usage" && request.method === "GET") {
+      const fresh = url.searchParams.get("fresh") === "1";
+      return reply(await getR2UsageReport(env, { fresh }));
+    }
     if (download && ["POST","GET"].includes(request.method)) {
       const item = await editCatalog(env, c => ({value: c.files.find(f => f.id === download[1] && f.storage === "r2")}));
       return item ? serveObject(request, env, item, corsHeaders(request, env)) : reply({}, 404);

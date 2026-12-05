@@ -16,7 +16,7 @@ import {
   compareUploadRoutes, uploadFiles, download, downloadNote, downloadBatch, fetchFileBlob, previewKindFor, saveBlobLocally,
   setVisibility, setVisibilityBatch, deleteItemsBatch, moveItemsBatch, removeFolder, getPublicUrl,
   resolvePublicAssetUrls, readOwnerCoverCatalog, saveCloudCover, updateCloudCoverMeta, clearCloudCover,
-  listDrops, createDrop, revokeDrop
+  listDrops, createDrop, revokeDrop, readR2Usage, CF_SECRETS_URL
 } from "./storage";
 import {
   prepareHeroCover, normalizeCoverMeta, resolveCoverMode,
@@ -53,6 +53,38 @@ type TransferProgress={
   doneCount?:number;
   totalCount?:number;
 };
+type R2UsageBreakdown={action:string,tier:"classA"|"classB"|"free"|"other",requests:number};
+type R2UsageBucketMetrics={
+  payloadBytes:number;
+  metadataBytes:number;
+  totalBytes:number;
+  objectCount:number;
+  uploadCount:number;
+  classA:number;
+  classB:number;
+  freeOps:number;
+  errorOps:number;
+  otherOps:number;
+  breakdown?:R2UsageBreakdown[];
+};
+type R2UsageReport={
+  fetchedAt:string;
+  cached:boolean;
+  cooldown?:boolean;
+  cacheTtlSec?:number;
+  bucketName:string;
+  period:{month:string,start:string,resetAt:string};
+  limits:{storageBytes:number,classA:number,classB:number};
+  live:{objectCount:number,bytes:number,fileObjectCount:number,fileBytes:number,truncated:boolean};
+  analytics:{
+    configured:boolean;
+    ok:boolean;
+    error:string;
+    sampleAt?:string;
+    bucket?:R2UsageBucketMetrics;
+    account?:R2UsageBucketMetrics & {bucketCount:number};
+  };
+};
 type FilePreviewState={
   item:Entry;
   kind:PreviewKind;
@@ -82,6 +114,23 @@ const imageZoomSteps=[
   {label:"300%",cls:"zoom-300"},
 ] as const;
 const sizeText=(n:number)=>{if(n<1024)return n+" B";const i=Math.min(4,Math.floor(Math.log(n)/Math.log(1024)));return (n/1024**i).toFixed(i===1?0:1)+" "+["B","KB","MB","GB","TB"][i]};
+const fmtTime=(d:string)=>d?new Date(d).toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit",second:"2-digit"}):"—";
+const sizeDecimal=(n:number)=>{
+  if(!n||n<=0)return "0 B";
+  if(n<1000)return `${n} B`;
+  if(n<1_000_000)return `${(n/1000).toFixed(n<10_000?2:1)} KB`;
+  if(n<1_000_000_000)return `${(n/1_000_000).toFixed(n<10_000_000?2:1)} MB`;
+  return `${(n/1_000_000_000).toFixed(2)} GB`;
+};
+const fmtCount=(n:number)=>Math.max(0,Math.round(n||0)).toLocaleString("zh-CN");
+const quotaMeter=(used:number,limit:number)=>{
+  if(!limit||limit<=0)return {pct:0,label:"0%",level:""};
+  const raw=(Math.max(0,used)/limit)*100;
+  const pct=Math.min(100,raw);
+  const label=raw===0?"0%":raw<0.01?"< 0.01%":raw<1?`${raw.toFixed(2)}%`:raw<10?`${raw.toFixed(1)}%`:`${Math.round(raw)}%`;
+  const level=raw>=90?" isDanger":raw>=70?" isWarn":"";
+  return {pct,label,level};
+};
 const speedText=(bps?:number)=>{if(!bps||bps<=0||!Number.isFinite(bps))return "";return sizeText(bps)+"/s"};
 const etaText=(sec?:number)=>{
   if(sec===undefined||sec===null||sec<=0||!Number.isFinite(sec))return "";
@@ -299,6 +348,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   const [downloadingId,setDownloadingId]=useState("");
   const [removeList,setRemoveList]=useState<Entry[]|null>(null),[note,setNote]=useState<Note|null>(null),[batchLinks,setBatchLinks]=useState<ShareLinkItem[]|null>(null),[preview,setPreview]=useState<FilePreviewState|null>(null);
   const [imageFull,setImageFull]=useState(false),[imageZoom,setImageZoom]=useState(0);
+  const [quotaOpen,setQuotaOpen]=useState(false),[quotaData,setQuotaData]=useState<R2UsageReport|null>(null),[quotaLoading,setQuotaLoading]=useState(false),[quotaError,setQuotaError]=useState("");
   const [dropManagerOpen,setDropManagerOpen]=useState(false),[drops,setDrops]=useState<DropRecord[]>([]),[dropsLoading,setDropsLoading]=useState(false),[dropCreating,setDropCreating]=useState(false),[dropRevokingId,setDropRevokingId]=useState("");
   const [dropTitle,setDropTitle]=useState(""),[dropNote,setDropNote]=useState(""),[dropFolderId,setDropFolderId]=useState(""),[dropHours,setDropHours]=useState(72),[dropMaxFiles,setDropMaxFiles]=useState(0),[dropMaxMb,setDropMaxMb]=useState(640000),[dropError,setDropError]=useState("");
   const previewAbort=useRef<AbortController|null>(null);
@@ -484,6 +534,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     setRemoveList(null);
     setBatchLinks(null);
     setDropManagerOpen(false);
+    setQuotaOpen(false);
     if(item.size>limitForPreview){
       setPreview({item,kind:"unsupported",loading:false});
       return;
@@ -623,7 +674,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     }else{
       setSection("files");setFolderId("");setRouteNoteId("");
     }
-    setSelected([]);lastClickedId.current="";setFolderAction(null);setQ("");setCat("");previewSeq.current++;revokePreviewUrl();setImageFull(false);setImageZoom(0);setPreview(null);setNote(null);setRemoveList(null);setBatchLinks(null);setDropManagerOpen(false);
+    setSelected([]);lastClickedId.current="";setFolderAction(null);setQ("");setCat("");previewSeq.current++;revokePreviewUrl();setImageFull(false);setImageZoom(0);setPreview(null);setNote(null);setRemoveList(null);setBatchLinks(null);setDropManagerOpen(false);setQuotaOpen(false);
   },[ready]);
 
   useEffect(()=>{
@@ -660,13 +711,41 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
 
   useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(""),6500);return()=>clearTimeout(t)},[notice]);
 
-  const modalOpen=Boolean(note||removeList||batchLinks||preview||dropManagerOpen);
+  const modalOpen=Boolean(note||removeList||batchLinks||preview||dropManagerOpen||quotaOpen);
   useEffect(()=>{
     if(modalOpen&&!modal.current?.open)modal.current?.showModal();
     else if(!modalOpen)modal.current?.close();
   },[modalOpen]);
 
-  const closeModal=()=>{previewSeq.current++;revokePreviewUrl();setImageFull(false);setImageZoom(0);setPreview(null);setNote(null);setRemoveList(null);setBatchLinks(null);setDropManagerOpen(false)};
+  const closeModal=()=>{previewSeq.current++;revokePreviewUrl();setImageFull(false);setImageZoom(0);setPreview(null);setNote(null);setRemoveList(null);setBatchLinks(null);setDropManagerOpen(false);setQuotaOpen(false)};
+
+  async function loadR2Usage(fresh=false){
+    setQuotaLoading(true);
+    setQuotaError("");
+    try{
+      const data=await readR2Usage(fresh);
+      setQuotaData(data);
+    }catch(err){
+      setQuotaError((err as Error).message||"读取 R2 额度失败");
+    }finally{
+      setQuotaLoading(false);
+    }
+  }
+
+  function openQuotaModal(){
+    if(!ready){onLogin();return;}
+    previewSeq.current++;
+    revokePreviewUrl();
+    setImageFull(false);
+    setImageZoom(0);
+    setPreview(null);
+    setNote(null);
+    setRemoveList(null);
+    setBatchLinks(null);
+    setDropManagerOpen(false);
+    setQuotaOpen(true);
+    void loadR2Usage(false);
+  }
 
   async function refreshDrops(){
     if(authMode!=="worker")return;
@@ -692,6 +771,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     setNote(null);
     setRemoveList(null);
     setBatchLinks(null);
+    setQuotaOpen(false);
     const currentFolder=section==="files"?folders.find(f=>f.id===folderId):undefined;
     setDropFolderId(currentFolder?currentFolder.id:"");
     setDropTitle("文件收集箱");
@@ -1133,7 +1213,9 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   const filesBytes=files.reduce((s,f)=>s+f.size,0);
   const notesBytes=notes.reduce((s,n)=>s+n.size,0);
   const catalogUsedBytes=filesBytes+notesBytes;
-  const r2Bytes=files.filter(f=>f.storage==="r2").reduce((sum,f)=>sum+f.size,0);
+  const r2Items=files.filter(f=>f.storage==="r2");
+  const r2Bytes=r2Items.reduce((sum,f)=>sum+f.size,0);
+  const r2Count=r2Items.length;
   const totalUsedBytes=catalogUsedBytes;
   const quotaTip=ready
     ? `当前文件和笔记 ${sizeText(totalUsedBytes)}，其中 R2 文件 ${sizeText(r2Bytes)}。Git 仓库含历史记录占用 ${sizeText(repoDiskBytes)}。`
@@ -1148,7 +1230,18 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     }catch(err){setRouteMessage((err as Error).message)}
     finally{setTestRunning(false)}
   }
-  const storagePill=(
+  const storagePill=ready&&loaded&&objectStorage&&authMode==="worker"?(
+    <button
+      type="button"
+      className="smallstat smallstatBtn"
+      title={quotaTip+" 点击查看 R2 免费额度详情"}
+      onClick={openQuotaModal}
+    >
+      <HardDrive size={15}/>
+      <span>{`${sizeText(totalUsedBytes)} 已使用`}</span>
+      <span className="statRemain statAction">R2 额度<ChevronRight size={13}/></span>
+    </button>
+  ):(
     <span className="smallstat" title={quotaTip}>
       <HardDrive size={15}/>
       <span>{loaded?`${sizeText(totalUsedBytes)} ${ready?"已使用":"已公开"}`:"—"}</span>
@@ -1736,7 +1829,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     )}
     <dialog
       ref={modal}
-      className={preview?("previewDialog"+(imageStageOpen?" isImageFull":"")):dropManagerOpen?"dropManagerDialog":""}
+      className={preview?("previewDialog"+(imageStageOpen?" isImageFull":"")):quotaOpen?"quotaDialog":dropManagerOpen?"dropManagerDialog":""}
       onCancel={e=>{
         if(saving||dropCreating){e.preventDefault();return}
         if(imageStageOpen){e.preventDefault();setImageFull(false);setImageZoom(0);return}
@@ -1827,12 +1920,20 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
           <div className="dialogTitleWrap">
             <h2>
               {preview?preview.item.name
+                :quotaOpen?"R2 容器额度"
                 :dropManagerOpen?"仅上传收件链接"
                 :removeList?(removeList.length>1?`确认批量删除（${removeList.length} 项）`:"确认删除")
                 :batchLinks?`已汇总 ${batchLinks.length} 条公开链接`
                 :editing?(note?.id?"编辑笔记":"写笔记")
                 :"阅读笔记"}
             </h2>
+            {quotaOpen&&quotaData&&(
+              <div className="previewMetaRow">
+                <span>{quotaData.bucketName}</span>
+                <span>·</span>
+                <span>{quotaData.period.month}（UTC 自然月，次月 1 日重置）</span>
+              </div>
+            )}
             {preview&&(
               <div className="previewMetaRow">
                 <span>{sizeText(preview.item.size)}</span>
@@ -1858,7 +1959,170 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
           <button aria-label="关闭" disabled={saving||dropCreating} onClick={closeModal}><X/></button>
         </div>
 
-        {dropManagerOpen?(
+        {quotaOpen?(
+          <div className="quotaBody">
+            {quotaLoading&&!quotaData?(
+              <div className="quotaState">
+                <RefreshCw size={22} className="spinIcon"/>
+                <strong>正在读取 R2 容器用量…</strong>
+                <small>将汇总实时对象容量与本月 Cloudflare 账单统计</small>
+              </div>
+            ):quotaError&&!quotaData?(
+              <div className="quotaState">
+                <strong>读取 R2 额度失败</strong>
+                <small>{quotaError}</small>
+                <button type="button" className="btn" onClick={()=>loadR2Usage(true)}>重试</button>
+              </div>
+            ):quotaData&&(()=>{
+              const a=quotaData.analytics;
+              const multiBucket=Boolean(a.ok&&a.account&&a.account.bucketCount>1);
+              const analyticsStorageBytes=a.ok&&a.account
+                ? (multiBucket?a.account.totalBytes:(a.bucket?.totalBytes||0))
+                : 0;
+              const effectiveStorageBytes=Math.max(quotaData.live.bytes,analyticsStorageBytes);
+              const storageStat=quotaMeter(effectiveStorageBytes,quotaData.limits.storageBytes);
+              const storageRemain=Math.max(0,quotaData.limits.storageBytes-effectiveStorageBytes);
+              const classAUsed=a.ok&&a.account?a.account.classA:0;
+              const classBUsed=a.ok&&a.account?a.account.classB:0;
+              const classAStat=quotaMeter(classAUsed,quotaData.limits.classA);
+              const classBStat=quotaMeter(classBUsed,quotaData.limits.classB);
+              const extraObjects=Math.max(0,quotaData.live.objectCount-r2Count);
+              const pendingUploads=a.ok&&a.bucket?a.bucket.uploadCount:0;
+              const breakdown=a.ok&&a.bucket?.breakdown?a.bucket.breakdown:[];
+              return (
+                <>
+                  {quotaError&&<div className="quotaNotice isError">{quotaError}</div>}
+                  {multiBucket&&a.account&&(
+                    <div className="quotaNotice">
+                      当前账号共有 <b>{a.account.bucketCount}</b> 个 R2 桶（免费额度按账号共享），以下进度条已按账号总计展示；本桶存储占比 {sizeDecimal(Math.max(quotaData.live.bytes,a.bucket?.totalBytes||0))}。
+                    </div>
+                  )}
+
+                  <div className="quotaCards">
+                    <div className="quotaCard">
+                      <div className="quotaCardHead">
+                        <div>
+                          <strong>存储空间</strong>
+                          <span className="quotaCardSub">Standard 免费额度 10 GB / 月</span>
+                        </div>
+                        <span className={"quotaPct"+storageStat.level}>{storageStat.label}</span>
+                      </div>
+                      <div className="quotaValRow">
+                        <b>{sizeDecimal(effectiveStorageBytes)}</b>
+                        <span>/ 10 GB · 剩余 {sizeDecimal(storageRemain)}</span>
+                      </div>
+                      <progress className={"r2QuotaBar"+storageStat.level} max={100} value={storageStat.pct}/>
+                      <div className="quotaMetaLine">
+                        <span>桶内实时对象 {fmtCount(quotaData.live.objectCount)}{quotaData.live.truncated?"+":""} 个</span>
+                        <span>目录已登记 {fmtCount(r2Count)} 个（{sizeDecimal(r2Bytes)}）</span>
+                        {pendingUploads>0&&<span className="quotaTagWarn">进行中/未完成分片：{pendingUploads} 个</span>}
+                      </div>
+                      {extraObjects>0&&(
+                        <p className="quotaHint">桶内对象比目录多 {extraObjects} 个（可能是测速残留或上传中断对象）。</p>
+                      )}
+                    </div>
+
+                    {a.configured&&a.ok&&a.account?(
+                      <>
+                        <div className="quotaCard">
+                          <div className="quotaCardHead">
+                            <div>
+                              <strong>Class A 操作（写入 / 列举）</strong>
+                              <span className="quotaCardSub">免费额度 100 万次 / 月</span>
+                            </div>
+                            <span className={"quotaPct"+classAStat.level}>{classAStat.label}</span>
+                          </div>
+                          <div className="quotaValRow">
+                            <b>{fmtCount(classAUsed)} 次</b>
+                            <span>/ 1,000,000 次 · 剩余 {fmtCount(Math.max(0,quotaData.limits.classA-classAUsed))} 次</span>
+                          </div>
+                          <progress className={"r2QuotaBar"+classAStat.level} max={100} value={classAStat.pct}/>
+                          <div className="quotaMetaLine">
+                            <span>含 PutObject、UploadPart、ListObjects 等写入与列举请求</span>
+                          </div>
+                        </div>
+
+                        <div className="quotaCard">
+                          <div className="quotaCardHead">
+                            <div>
+                              <strong>Class B 操作（读取 / 校验）</strong>
+                              <span className="quotaCardSub">免费额度 1,000 万次 / 月</span>
+                            </div>
+                            <span className={"quotaPct"+classBStat.level}>{classBStat.label}</span>
+                          </div>
+                          <div className="quotaValRow">
+                            <b>{fmtCount(classBUsed)} 次</b>
+                            <span>/ 10,000,000 次 · 剩余 {fmtCount(Math.max(0,quotaData.limits.classB-classBUsed))} 次</span>
+                          </div>
+                          <progress className={"r2QuotaBar"+classBStat.level} max={100} value={classBStat.pct}/>
+                          <div className="quotaMetaLine">
+                            <span>含 GetObject、HeadObject 等读取请求 · 下载流量（Egress）永久免费</span>
+                          </div>
+                        </div>
+                      </>
+                    ):(
+                      <div className="quotaSetupBox">
+                        <strong>{a.configured?"暂时无法读取 Class A / Class B 统计":"还差 1 个只读令牌即可解锁 Class A / Class B 统计"}</strong>
+                        <p>
+                          {a.configured
+                            ? (a.error||"请检查 CF_ANALYTICS_TOKEN 配置后重试。")
+                            : "在 Cloudflare 创建一个仅含 Account → Account Analytics → Read 权限的只读 API Token，以 Secret 类型保存到 wuyan-vault-api（名称：CF_ANALYTICS_TOKEN），刷新本面板即可看到本月 100 万次 Class A 与 1,000 万次 Class B 额度进度。"}
+                        </p>
+                        <div className="quotaSetupActions">
+                          <a className="outline" href={CF_SECRETS_URL} target="_blank" rel="noreferrer">
+                            <ExternalLink size={14}/>打开 Worker 设置
+                          </a>
+                          {a.configured&&(
+                            <button type="button" className="btn" disabled={quotaLoading} onClick={()=>loadR2Usage(true)}>
+                              重新检测
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {a.ok&&a.bucket&&(
+                    <div className="quotaDetails">
+                      <div className="quotaDetailsHead">
+                        <span>本月本桶操作分布</span>
+                        <span>免费删除/中止：{fmtCount(a.bucket.freeOps)} 次{a.bucket.errorOps>0?` · 4xx/错误探测：${fmtCount(a.bucket.errorOps)} 次`:""}</span>
+                      </div>
+                      {breakdown.length>0?(
+                        <div className="quotaChips">
+                          {breakdown.map(item=>(
+                            <span key={item.action} className={"quotaChip tier-"+item.tier}>
+                              <em>{item.tier==="classA"?"A":item.tier==="classB"?"B":item.tier==="free"?"免":"他"}</em>
+                              {item.action}
+                              <b>{fmtCount(item.requests)}</b>
+                            </span>
+                          ))}
+                        </div>
+                      ):(
+                        <p className="quotaHint">本月暂无成功操作记录。</p>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="quotaSummaryRow">
+                    <span>Git 仓库磁盘占用：{sizeText(repoDiskBytes)}</span>
+                    <span>
+                      <Clock size={12}/>{" "}
+                      更新于 {fmtTime(quotaData.fetchedAt)}
+                      {quotaData.cooldown?"（刚刚已刷新，15 秒后再试）":quotaData.cached?"（10 分钟缓存）":"（最新）"}
+                    </span>
+                  </div>
+                </>
+              );
+            })()}
+            <div className="end quotaFooter">
+              <button type="button" className="outline" disabled={quotaLoading} onClick={()=>loadR2Usage(true)}>
+                <RefreshCw size={14} className={quotaLoading?"spinIcon":""}/>{quotaLoading?"刷新中…":"立即刷新"}
+              </button>
+              <button type="button" className="solid" onClick={closeModal}>关闭</button>
+            </div>
+          </div>
+        ):dropManagerOpen?(
           authMode!=="worker"?(
             <div className="dropNeedCloud">
               <div className="authSetupCallout">

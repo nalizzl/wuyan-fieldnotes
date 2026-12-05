@@ -32,6 +32,9 @@
     "ALLOWED_ORIGINS": "https://nalizzl.github.io,http://127.0.0.1:4173,http://localhost:4173"
   }
   // Required Cloudflare Secrets (set via Cloudflare Dashboard -> Settings -> Variables and Secrets):
-  // - GITHUB_PAT      : GitHub Fine-grained PAT with Read/Write Contents on wuyan-vault-data & wuyan-fieldnotes
-  // - LOGIN_PASSWORD  : Your personal cross-device login password
+  // - GITHUB_PAT         : GitHub Fine-grained PAT with Read/Write Contents on wuyan-vault-data & wuyan-fieldnotes
+  // - LOGIN_PASSWORD     : Your personal cross-device login password
+  // Optional Cloudflare Secrets:
+  // - R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY : Scoped R2 Object Read & Write token for direct uploads
+  // - CF_ANALYTICS_TOKEN : Read-only API token with Account -> Account Analytics -> Read for R2 Class A/B quota metrics
 }

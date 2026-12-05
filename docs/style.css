@@ -2717,6 +2717,280 @@ dialog.previewDialog.isImageFull::backdrop {
   background: rgba(255, 255, 255, 0.18);
 }
 
+.smallstatBtn {
+  cursor: pointer;
+}
+.smallstatBtn:hover {
+  border-color: rgba(84, 174, 232, 0.52);
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.94), rgba(235, 247, 255, 0.82));
+  transform: translateY(-1px);
+}
+.statAction {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* R2 Quota Modal */
+dialog.quotaDialog {
+  width: min(680px, 94vw);
+  max-height: min(90vh, 90dvh);
+}
+.quotaBody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: calc(min(90vh, 90dvh) - 118px);
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.quotaState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 36px 18px;
+  text-align: center;
+  color: var(--ink-soft);
+}
+.quotaState strong { color: var(--ink); font-size: 15px; }
+.quotaState small { color: var(--ink-muted); font-size: 13px; }
+.quotaNotice {
+  padding: 10px 14px;
+  border-radius: 14px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--accent-deep);
+  background: rgba(226, 244, 255, 0.78);
+  border: 1px solid rgba(84, 174, 232, 0.30);
+}
+.quotaNotice.isError {
+  color: var(--danger);
+  background: rgba(255, 238, 238, 0.85);
+  border-color: rgba(216, 74, 74, 0.28);
+}
+.quotaCards {
+  display: grid;
+  gap: 12px;
+}
+.quotaCard {
+  padding: 15px 16px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 6px 18px -12px rgba(24, 62, 98, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  display: grid;
+  gap: 8px;
+}
+.quotaCardHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.quotaCardHead strong {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.quotaCardSub {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.quotaPct {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-deep);
+  background: rgba(222, 243, 255, 0.85);
+  white-space: nowrap;
+}
+.quotaPct.isWarn {
+  color: #9a5400;
+  background: rgba(255, 240, 208, 0.92);
+}
+.quotaPct.isDanger {
+  color: #b42318;
+  background: rgba(255, 228, 226, 0.95);
+}
+.quotaValRow {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.quotaValRow b {
+  font-size: 19px;
+  font-weight: 760;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.quotaValRow span {
+  font-size: 12.8px;
+  color: var(--ink-muted);
+}
+.r2QuotaBar {
+  display: block;
+  width: 100%;
+  height: 9px;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  appearance: none;
+  -webkit-appearance: none;
+  background: rgba(24, 62, 98, 0.10);
+}
+.r2QuotaBar::-webkit-progress-bar {
+  background: rgba(24, 62, 98, 0.10);
+  border-radius: 999px;
+}
+.r2QuotaBar::-webkit-progress-value {
+  background: linear-gradient(90deg, #2e93d6 0%, #57b9f2 100%);
+  border-radius: 999px;
+}
+.r2QuotaBar::-moz-progress-bar {
+  background: linear-gradient(90deg, #2e93d6 0%, #57b9f2 100%);
+  border-radius: 999px;
+}
+.r2QuotaBar.isWarn::-webkit-progress-value {
+  background: linear-gradient(90deg, #e59326 0%, #f5b949 100%);
+}
+.r2QuotaBar.isWarn::-moz-progress-bar {
+  background: linear-gradient(90deg, #e59326 0%, #f5b949 100%);
+}
+.r2QuotaBar.isDanger::-webkit-progress-value {
+  background: linear-gradient(90deg, #d84a4a 0%, #f06e5c 100%);
+}
+.r2QuotaBar.isDanger::-moz-progress-bar {
+  background: linear-gradient(90deg, #d84a4a 0%, #f06e5c 100%);
+}
+.quotaMetaLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 12.2px;
+  color: var(--ink-soft);
+}
+.quotaTagWarn {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.8px;
+  font-weight: 600;
+  color: #9a5400;
+  background: rgba(255, 241, 210, 0.90);
+}
+.quotaHint {
+  margin: 0;
+  font-size: 12.2px;
+  color: var(--ink-muted);
+}
+.quotaSetupBox {
+  padding: 15px 16px;
+  border-radius: 18px;
+  background: rgba(255, 248, 232, 0.84);
+  border: 1px solid rgba(232, 178, 76, 0.38);
+  display: grid;
+  gap: 8px;
+}
+.quotaSetupBox strong {
+  font-size: 14px;
+  color: #7c4400;
+}
+.quotaSetupBox p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.62;
+  color: #6b4c24;
+}
+.quotaSetupActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+.quotaDetails {
+  padding: 13px 15px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.86);
+  display: grid;
+  gap: 10px;
+}
+.quotaDetailsHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 620;
+  color: var(--ink-soft);
+}
+.quotaChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.quotaChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--ink-soft);
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(24, 62, 98, 0.10);
+  font-variant-numeric: tabular-nums;
+}
+.quotaChip em {
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(54, 150, 214, 0.15);
+  color: var(--accent-deep);
+}
+.quotaChip.tier-classA em {
+  background: rgba(238, 160, 42, 0.18);
+  color: #9a5400;
+}
+.quotaChip.tier-free em {
+  background: rgba(38, 166, 91, 0.16);
+  color: #187544;
+}
+.quotaChip b {
+  font-weight: 700;
+  color: var(--ink);
+}
+.quotaSummaryRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  padding: 0 2px;
+}
+.quotaSummaryRow span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.quotaFooter {
+  margin-top: 2px;
+}
+
 @media (max-width: 680px) {
   .navwrap, main, footer { width: calc(100% - 28px); }
   .navwrap { height: 62px; gap: 8px; }
