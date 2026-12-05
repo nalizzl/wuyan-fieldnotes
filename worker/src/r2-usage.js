@@ -1,7 +1,11 @@
+import { AwsV4Signer } from "aws4fetch";
+
 const GRAPHQL_ENDPOINT = "https://api.cloudflare.com/client/v4/graphql";
 const CACHE_TTL_SEC = 600;
 const REFRESH_COOLDOWN_MS = 15_000;
 const MAX_LIST_PAGES = 5;
+const MAX_MULTIPART_PAGES = 5;
+const DEFAULT_ABORT_MIN_AGE_SEC = 60;
 
 export const R2_FREE_LIMITS = {
   storageBytes: 10_000_000_000, // 10 GB (decimal, Cloudflare R2 billing unit)
@@ -105,6 +109,292 @@ async function scanLiveBucket(env) {
     cursor = listed.cursor;
   }
   return { objectCount, bytes, fileObjectCount, fileBytes, truncated };
+}
+
+function unescapeXml(text) {
+  return String(text || "").replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (full, entity) => {
+    const low = entity.toLowerCase();
+    if (low === "amp") return "&";
+    if (low === "lt") return "<";
+    if (low === "gt") return ">";
+    if (low === "quot") return '"';
+    if (low === "apos") return "'";
+    if (low.startsWith("#x")) {
+      const code = Number.parseInt(low.slice(2), 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : full;
+    }
+    if (low.startsWith("#")) {
+      const code = Number.parseInt(low.slice(1), 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : full;
+    }
+    return full;
+  });
+}
+
+function readXmlTag(block, tag) {
+  const match = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`, "i").exec(block);
+  return match ? unescapeXml(match[1].trim()) : "";
+}
+
+export function parseListMultipartUploadsXml(xml) {
+  const text = String(xml || "");
+  const uploads = [];
+  const uploadRe = /<Upload\b[^>]*>([\s\S]*?)<\/Upload>/gi;
+  let match;
+  while ((match = uploadRe.exec(text)) !== null) {
+    const block = match[1];
+    const key = readXmlTag(block, "Key");
+    const uploadId = readXmlTag(block, "UploadId");
+    const initiated = readXmlTag(block, "Initiated");
+    if (key && uploadId) {
+      uploads.push({ key, uploadId, initiated });
+    }
+  }
+  const truncated = readXmlTag(text, "IsTruncated").toLowerCase() === "true";
+  const nextKeyMarker = readXmlTag(text, "NextKeyMarker");
+  const nextUploadIdMarker = readXmlTag(text, "NextUploadIdMarker");
+  return { uploads, truncated, nextKeyMarker, nextUploadIdMarker };
+}
+
+function encodeS3Key(key) {
+  return String(key || "")
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+}
+
+function hasS3Credentials(env) {
+  return Boolean(
+    String(env.R2_ACCOUNT_ID || "").trim() &&
+    String(env.R2_BUCKET_NAME || "").trim() &&
+    String(env.R2_ACCESS_KEY_ID || "").trim() &&
+    String(env.R2_SECRET_ACCESS_KEY || "").trim()
+  );
+}
+
+export async function listIncompleteMultipartUploads(env, { maxPages = MAX_MULTIPART_PAGES } = {}) {
+  if (!hasS3Credentials(env)) {
+    return { supported: false, ok: false, count: 0, truncated: false, items: [], error: "" };
+  }
+  const accountId = String(env.R2_ACCOUNT_ID).trim();
+  const bucketName = String(env.R2_BUCKET_NAME).trim();
+  const items = [];
+  let keyMarker = "";
+  let uploadIdMarker = "";
+  let truncated = false;
+
+  for (let page = 0; page < maxPages; page++) {
+    const url = new URL(`https://${accountId}.r2.cloudflarestorage.com/${bucketName}`);
+    url.searchParams.set("uploads", "");
+    url.searchParams.set("max-uploads", "100");
+    if (keyMarker) url.searchParams.set("key-marker", keyMarker);
+    if (uploadIdMarker) url.searchParams.set("upload-id-marker", uploadIdMarker);
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8_000);
+    try {
+      const signer = new AwsV4Signer({
+        url,
+        method: "GET",
+        service: "s3",
+        region: "auto",
+        accessKeyId: env.R2_ACCESS_KEY_ID,
+        secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+      });
+      const signed = await signer.sign();
+      const res = await fetch(signed.url.href, {
+        method: signed.method,
+        headers: signed.headers,
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        return {
+          supported: true,
+          ok: false,
+          count: items.length,
+          truncated: false,
+          items,
+          error: `列举未完成分片失败（HTTP ${res.status}）。`,
+        };
+      }
+      const xml = await res.text();
+      const parsed = parseListMultipartUploadsXml(xml);
+      items.push(...parsed.uploads);
+      if (!parsed.truncated || (!parsed.nextKeyMarker && !parsed.nextUploadIdMarker)) {
+        truncated = false;
+        break;
+      }
+      truncated = true;
+      keyMarker = parsed.nextKeyMarker;
+      uploadIdMarker = parsed.nextUploadIdMarker;
+    } catch (err) {
+      const isAbort = err instanceof Error && err.name === "AbortError";
+      return {
+        supported: true,
+        ok: false,
+        count: items.length,
+        truncated: false,
+        items,
+        error: isAbort ? "列举未完成分片超时，请稍后重试。" : "无法列举未完成分片，请稍后重试。",
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return {
+    supported: true,
+    ok: true,
+    count: items.length,
+    truncated,
+    items,
+    error: "",
+  };
+}
+
+async function abortSingleUpload(env, item) {
+  if (env.FILES && typeof env.FILES.resumeMultipartUpload === "function") {
+    try {
+      await env.FILES.resumeMultipartUpload(item.key, item.uploadId).abort();
+      return true;
+    } catch {
+      // Fall back to signed S3 AbortMultipartUpload below
+    }
+  }
+  if (!hasS3Credentials(env)) return false;
+  const accountId = String(env.R2_ACCOUNT_ID).trim();
+  const bucketName = String(env.R2_BUCKET_NAME).trim();
+  const url = new URL(`https://${accountId}.r2.cloudflarestorage.com/${bucketName}/${encodeS3Key(item.key)}`);
+  url.searchParams.set("uploadId", item.uploadId);
+  const signer = new AwsV4Signer({
+    url,
+    method: "DELETE",
+    service: "s3",
+    region: "auto",
+    accessKeyId: env.R2_ACCESS_KEY_ID,
+    secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+  });
+  const signed = await signer.sign();
+  const res = await fetch(signed.url.href, { method: signed.method, headers: signed.headers });
+  return res.ok || res.status === 404;
+}
+
+export function parseListPartsXml(xml) {
+  const text = String(xml || "");
+  let partCount = 0;
+  let uploadedBytes = 0;
+  const partRe = /<Part\b[^>]*>([\s\S]*?)<\/Part>/gi;
+  let match;
+  while ((match = partRe.exec(text)) !== null) {
+    partCount += 1;
+    const size = Number(readXmlTag(match[1], "Size")) || 0;
+    if (size > 0) uploadedBytes += size;
+  }
+  const truncated = readXmlTag(text, "IsTruncated").toLowerCase() === "true";
+  return { partCount, uploadedBytes, truncated };
+}
+
+async function fetchUploadPartsSummary(env, item) {
+  if (!hasS3Credentials(env)) return null;
+  const accountId = String(env.R2_ACCOUNT_ID).trim();
+  const bucketName = String(env.R2_BUCKET_NAME).trim();
+  const url = new URL(`https://${accountId}.r2.cloudflarestorage.com/${bucketName}/${encodeS3Key(item.key)}`);
+  url.searchParams.set("uploadId", item.uploadId);
+  url.searchParams.set("max-parts", "1000");
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5_000);
+  try {
+    const signer = new AwsV4Signer({
+      url,
+      method: "GET",
+      service: "s3",
+      region: "auto",
+      accessKeyId: env.R2_ACCESS_KEY_ID,
+      secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+    });
+    const signed = await signer.sign();
+    const res = await fetch(signed.url.href, {
+      method: signed.method,
+      headers: signed.headers,
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const xml = await res.text();
+    return parseListPartsXml(xml);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function abortIncompleteMultipartUploads(
+  env,
+  { minAgeSec = DEFAULT_ABORT_MIN_AGE_SEC, force = false, targetKey = "" } = {}
+) {
+  const bucketName = String(env.R2_BUCKET_NAME || "wuyan-vault-files").trim();
+  const period = currentUtcMonthRange();
+  const listed = await listIncompleteMultipartUploads(env);
+  if (!listed.supported) {
+    return {
+      ok: false,
+      error: "尚未配置 R2 直传签名密钥，暂时无法自动列举并清理未完成分片。",
+      aborted: 0,
+      failed: 0,
+      skippedRecent: 0,
+      remaining: 0,
+    };
+  }
+  if (!listed.ok) {
+    return {
+      ok: false,
+      error: listed.error || "列举未完成分片失败。",
+      aborted: 0,
+      failed: 0,
+      skippedRecent: 0,
+      remaining: 0,
+    };
+  }
+
+  const now = Date.now();
+  const minAgeMs = Math.max(0, Number(minAgeSec) || 0) * 1000;
+  const keyFilter = String(targetKey || "").trim();
+  const targets = keyFilter ? listed.items.filter((item) => item.key === keyFilter) : listed.items;
+  let aborted = 0;
+  let failed = 0;
+  let skippedRecent = 0;
+
+  for (const item of targets) {
+    const initiatedTs = Date.parse(item.initiated || "");
+    const ageMs = Number.isFinite(initiatedTs) ? now - initiatedTs : Infinity;
+    if (!force && !keyFilter && ageMs >= 0 && ageMs < minAgeMs) {
+      skippedRecent += 1;
+      continue;
+    }
+    const ok = await abortSingleUpload(env, item).catch(() => false);
+    if (ok) aborted += 1;
+    else failed += 1;
+  }
+
+  if (env.WUYAN_KV) {
+    try {
+      await env.WUYAN_KV.delete(`r2:usage:v2:${bucketName}:${period.month}`);
+    } catch {
+      // Cache delete failure is non-fatal
+    }
+  }
+
+  const report = await getR2UsageReport(env, { fresh: true, bypassCooldown: true });
+  return {
+    ok: failed === 0,
+    error: failed > 0 ? `有 ${failed} 个未完成分片清理失败，请稍后重试。` : "",
+    aborted,
+    failed,
+    skippedRecent,
+    remaining: report.live?.incompleteUploads?.ok ? report.live.incompleteUploads.count : Math.max(0, listed.count - aborted),
+    report,
+  };
 }
 
 async function fetchR2Analytics(env, bucketName, period) {
@@ -296,14 +586,14 @@ async function fetchR2Analytics(env, bucketName, period) {
   }
 }
 
-export async function getR2UsageReport(env, { fresh = false } = {}) {
+export async function getR2UsageReport(env, { fresh = false, bypassCooldown = false } = {}) {
   const bucketName = String(env.R2_BUCKET_NAME || "wuyan-vault-files").trim();
   const period = currentUtcMonthRange();
   const analyticsConfigured = Boolean(String(env.CF_ANALYTICS_TOKEN || "").trim());
-  const cacheKey = `r2:usage:v1:${bucketName}:${period.month}`;
+  const cacheKey = `r2:usage:v2:${bucketName}:${period.month}`;
 
   let cached = null;
-  if (env.WUYAN_KV) {
+  if (env.WUYAN_KV && !bypassCooldown) {
     try {
       const raw = await env.WUYAN_KV.get(cacheKey);
       if (raw) cached = JSON.parse(raw);
@@ -315,7 +605,7 @@ export async function getR2UsageReport(env, { fresh = false } = {}) {
   const configMatches = cached && Boolean(cached.analytics?.configured) === analyticsConfigured;
   const ageMs = cached?.fetchedAt ? Date.now() - Date.parse(cached.fetchedAt) : Infinity;
 
-  if (cached && configMatches) {
+  if (cached && configMatches && !bypassCooldown) {
     if (!fresh) {
       return { ...cached, cached: true, cooldown: false };
     }
@@ -324,10 +614,37 @@ export async function getR2UsageReport(env, { fresh = false } = {}) {
     }
   }
 
-  const [live, analytics] = await Promise.all([
+  const [liveBucket, incomplete, analytics] = await Promise.all([
     scanLiveBucket(env),
+    listIncompleteMultipartUploads(env),
     fetchR2Analytics(env, bucketName, period),
   ]);
+
+  const previewItems = incomplete.ok ? incomplete.items.slice(0, 20) : [];
+  const partSummaries = incomplete.ok && previewItems.length > 0
+    ? await Promise.all(previewItems.slice(0, 10).map((item) => fetchUploadPartsSummary(env, item)))
+    : [];
+
+  const live = {
+    ...liveBucket,
+    incompleteUploads: {
+      supported: incomplete.supported,
+      ok: incomplete.ok,
+      count: incomplete.count,
+      truncated: incomplete.truncated,
+      items: previewItems.map((item, idx) => {
+        const parts = partSummaries[idx];
+        return {
+          key: item.key,
+          initiated: item.initiated,
+          partCount: parts ? parts.partCount : null,
+          uploadedBytes: parts ? parts.uploadedBytes : null,
+          partsTruncated: parts ? parts.truncated : false,
+        };
+      }),
+      error: incomplete.error,
+    },
+  };
 
   const report = {
     fetchedAt: new Date().toISOString(),

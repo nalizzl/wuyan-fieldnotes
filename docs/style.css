@@ -524,6 +524,54 @@ main { padding-top: 28px; position: relative; z-index: 1; }
   justify-content: center;
   background: linear-gradient(145deg, rgba(206, 232, 250, 0.72), rgba(254, 240, 218, 0.68));
   isolation: isolate;
+  contain: layout paint;
+}
+
+.heroImgMain {
+  transition: opacity 0.22s var(--ease);
+}
+
+.heroImgMain.isLoading {
+  opacity: 0;
+}
+
+.heroImgMain.isReady {
+  opacity: 1;
+}
+
+.heroImgPlaceholder {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.92;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.heroStage.mode-contain .heroImgPlaceholder {
+  inset: 14px 14px 50px;
+  width: calc(100% - 28px);
+  height: calc(100% - 64px);
+  object-fit: contain;
+  border-radius: 12px;
+  z-index: 1;
+}
+
+.heroImgSkeleton {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, rgba(226, 241, 252, 0.55) 25%, rgba(255, 255, 255, 0.78) 50%, rgba(226, 241, 252, 0.55) 75%);
+  background-size: 220% 100%;
+  animation: heroShimmer 1.4s linear infinite;
+  pointer-events: none;
+  z-index: 0;
+}
+
+@keyframes heroShimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
 }
 
 .heroStage.mode-cover .heroImgMain {
@@ -541,15 +589,15 @@ main { padding-top: 28px; position: relative; z-index: 1; }
   padding: 14px 14px 50px;
 }
 
+/* Uses 32px pre-softened LQIP instead of live blur(16px) on a full-res image (eliminates GPU stutter) */
 .heroImgBackdrop {
   position: absolute;
-  inset: -14%;
-  width: 128%;
-  height: 128%;
+  inset: -8%;
+  width: 116%;
+  height: 116%;
   object-fit: cover;
-  filter: blur(16px) brightness(1.04);
-  opacity: 0.70;
-  transform: scale(1.06) translateZ(0);
+  filter: saturate(1.06) brightness(1.03);
+  opacity: 0.72;
   z-index: 0;
   pointer-events: none;
 }
@@ -2735,14 +2783,28 @@ dialog.previewDialog.isImageFull::backdrop {
 dialog.quotaDialog {
   width: min(680px, 94vw);
   max-height: min(90vh, 90dvh);
+  overflow: hidden;
+}
+dialog.quotaDialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+dialog.quotaDialog .dialogInner {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
 }
 .quotaBody {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  max-height: calc(min(90vh, 90dvh) - 118px);
+  min-height: 0;
+  flex: 1;
   overflow-y: auto;
-  padding-right: 2px;
+  overscroll-behavior: contain;
+  padding-right: 4px;
 }
 .quotaState {
   display: flex;
@@ -2886,6 +2948,133 @@ dialog.quotaDialog {
   font-weight: 600;
   color: #9a5400;
   background: rgba(255, 241, 210, 0.90);
+}
+.quotaTagWarnBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.8px;
+  font-weight: 650;
+  color: #9a5400;
+  background: rgba(255, 241, 210, 0.94);
+  border: 1px solid rgba(224, 152, 34, 0.36);
+}
+.quotaTagWarnBtn:hover {
+  background: rgba(255, 232, 184, 0.96);
+  border-color: rgba(210, 128, 16, 0.52);
+}
+.quotaTagChevron {
+  transition: transform 0.2s var(--ease);
+}
+.quotaTagWarnBtn.isOpen .quotaTagChevron {
+  transform: rotate(180deg);
+}
+.quotaIncompleteBox {
+  margin-top: 2px;
+  padding: 11px 12px;
+  border-radius: 13px;
+  background: rgba(255, 248, 234, 0.82);
+  border: 1px solid rgba(232, 178, 76, 0.34);
+  display: grid;
+  gap: 8px;
+}
+.quotaIncompleteHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 11.8px;
+  color: #8a5614;
+}
+.quotaIncompleteHead strong {
+  font-size: 12.5px;
+  color: #7c4400;
+}
+.quotaIncompleteList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.quotaIncompleteItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.86);
+  border: 1px solid rgba(224, 166, 68, 0.26);
+}
+.quotaIncompleteMain {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 3px;
+}
+.quotaIncompleteKey {
+  font-family: var(--font-mono);
+  font-size: 11.8px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quotaIncompleteSub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  font-size: 11.4px;
+  color: var(--ink-muted);
+}
+.quotaItemCleanBtn {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.6px;
+  font-weight: 620;
+  color: #b44d0e;
+  background: rgba(255, 236, 214, 0.92);
+  border: 1px solid rgba(217, 122, 22, 0.32);
+}
+.quotaItemCleanBtn:hover:not(:disabled) {
+  background: rgba(255, 224, 188, 0.98);
+}
+.quotaItemCleanBtn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+.quotaTagOk {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.8px;
+  font-weight: 600;
+  color: #187544;
+  background: rgba(224, 248, 235, 0.92);
+}
+.quotaCleanupBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.8px;
+  font-weight: 650;
+  color: #ffffff;
+  background: linear-gradient(135deg, #d97a16 0%, #c25b10 100%);
+  box-shadow: 0 4px 12px -4px rgba(194, 91, 16, 0.45);
+}
+.quotaCleanupBtn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px -4px rgba(194, 91, 16, 0.55);
+}
+.quotaCleanupBtn:disabled {
+  opacity: 0.55;
+  cursor: wait;
 }
 .quotaHint {
   margin: 0;

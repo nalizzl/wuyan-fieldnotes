@@ -1,5 +1,5 @@
 "use client";
-import {useState,useEffect,useRef,useCallback,useLayoutEffect,type MouseEvent,type DragEvent,type ChangeEvent,type FormEvent} from "react";
+import {memo,useState,useEffect,useRef,useCallback,useLayoutEffect,type MouseEvent,type DragEvent,type ChangeEvent,type FormEvent} from "react";
 import {
   Layers,HardDrive,BookOpen,LockKeyhole,Globe,Lock,FolderOpen,FileText,
   Image as ImageIcon,Clapperboard,Package,Upload,Search,Download,
@@ -15,11 +15,13 @@ import {
   request, readVaultData, readPublicCatalog, readPublicNote,
   compareUploadRoutes, uploadFiles, download, downloadNote, downloadBatch, fetchFileBlob, previewKindFor, saveBlobLocally,
   setVisibility, setVisibilityBatch, deleteItemsBatch, moveItemsBatch, removeFolder, getPublicUrl,
-  resolvePublicAssetUrls, readOwnerCoverCatalog, saveCloudCover, updateCloudCoverMeta, clearCloudCover,
-  listDrops, createDrop, revokeDrop, readR2Usage, CF_SECRETS_URL
+  resolvePublicAssetUrls, readFastCoverCatalog, readOwnerCoverCatalog, saveCloudCover, updateCloudCoverMeta, clearCloudCover,
+  listDrops, createDrop, revokeDrop, readR2Usage, abortIncompleteUploads, CF_SECRETS_URL
 } from "./storage";
 import {
   prepareHeroCover, normalizeCoverMeta, resolveCoverMode,
+  readCachedCovers, writeCachedCovers, coverCacheKey,
+  getSyncCoverDisplayUrl, loadCoverImageUrl, prefetchCoverImage, primeCoverCache,
   type HeroCover, type CoverFit, type CoverPos
 } from "./cover";
 
@@ -67,6 +69,21 @@ type R2UsageBucketMetrics={
   otherOps:number;
   breakdown?:R2UsageBreakdown[];
 };
+type R2IncompleteUploadItem={
+  key:string;
+  initiated:string;
+  partCount?:number|null;
+  uploadedBytes?:number|null;
+  partsTruncated?:boolean;
+};
+type R2IncompleteUploadInfo={
+  supported:boolean;
+  ok:boolean;
+  count:number;
+  truncated:boolean;
+  items:R2IncompleteUploadItem[];
+  error:string;
+};
 type R2UsageReport={
   fetchedAt:string;
   cached:boolean;
@@ -75,7 +92,14 @@ type R2UsageReport={
   bucketName:string;
   period:{month:string,start:string,resetAt:string};
   limits:{storageBytes:number,classA:number,classB:number};
-  live:{objectCount:number,bytes:number,fileObjectCount:number,fileBytes:number,truncated:boolean};
+  live:{
+    objectCount:number;
+    bytes:number;
+    fileObjectCount:number;
+    fileBytes:number;
+    truncated:boolean;
+    incompleteUploads?:R2IncompleteUploadInfo;
+  };
   analytics:{
     configured:boolean;
     ok:boolean;
@@ -309,6 +333,81 @@ function DefaultHeroArtwork({cloud}:{cloud:boolean}){
   );
 }
 
+const HeroCoverMedia=memo(function HeroCoverMedia({cover,mode}:{cover:HeroCover,mode:"cover"|"contain"}){
+  const key=coverCacheKey(cover);
+  const syncUrl=getSyncCoverDisplayUrl(cover);
+  const [resolved,setResolved]=useState<{key:string,url:string,ready:boolean}>(()=>({
+    key,
+    url:syncUrl,
+    ready:Boolean(syncUrl),
+  }));
+
+  useEffect(()=>{
+    const immediate=getSyncCoverDisplayUrl(cover);
+    if(immediate){
+      setResolved({key,url:immediate,ready:true});
+      return;
+    }
+    let active=true;
+    setResolved(curr=>curr.key===key?curr:{key,url:"",ready:false});
+    loadCoverImageUrl(cover).then(url=>{
+      if(!active)return;
+      setResolved({key,url,ready:true});
+    });
+    return ()=>{active=false;};
+  },[key,cover]);
+
+  const activeUrl=resolved.key===key?resolved.url:syncUrl;
+  const isReady=resolved.key===key?resolved.ready:Boolean(syncUrl);
+
+  return (
+    <>
+      {mode==="contain"&&cover.placeholder&&(
+        <img
+          className="heroImgBackdrop"
+          src={cover.placeholder}
+          alt=""
+          aria-hidden="true"
+          decoding="async"
+        />
+      )}
+      {!isReady&&cover.placeholder&&(
+        <img
+          className="heroImgPlaceholder"
+          src={cover.placeholder}
+          alt=""
+          aria-hidden="true"
+          decoding="async"
+        />
+      )}
+      {!isReady&&!cover.placeholder&&<div className="heroImgSkeleton" aria-hidden="true"/>}
+      {activeUrl&&(
+        <img
+          className={"heroImgMain"+(isReady?" isReady":" isLoading")}
+          src={activeUrl}
+          width={cover.width}
+          height={cover.height}
+          alt={cover.name||"主卡片自定义图片"}
+          decoding="async"
+          fetchPriority="high"
+          onLoad={()=>setResolved(curr=>curr.key===key?{...curr,ready:true}:curr)}
+          onError={e=>{
+            const el=e.currentTarget;
+            const cur=el.getAttribute("src")||"";
+            const tried=el.dataset.tried||"";
+            const chain=[cover.edgeSrc,cover.edgeFallbackSrc,cover.fallbackSrc,cover.src].filter((u):u is string=>Boolean(u));
+            const next=chain.find(u=>u!==cur&&!tried.includes(u));
+            if(next){
+              el.dataset.tried=tried+"|"+cur;
+              el.src=next;
+            }
+          }}
+        />
+      )}
+    </>
+  );
+});
+
 function PdfPreview({url,name}:{url:string,name:string}){
   const frame=useRef<HTMLIFrameElement>(null);
   const [attempt,setAttempt]=useState(0);
@@ -348,7 +447,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   const [downloadingId,setDownloadingId]=useState("");
   const [removeList,setRemoveList]=useState<Entry[]|null>(null),[note,setNote]=useState<Note|null>(null),[batchLinks,setBatchLinks]=useState<ShareLinkItem[]|null>(null),[preview,setPreview]=useState<FilePreviewState|null>(null);
   const [imageFull,setImageFull]=useState(false),[imageZoom,setImageZoom]=useState(0);
-  const [quotaOpen,setQuotaOpen]=useState(false),[quotaData,setQuotaData]=useState<R2UsageReport|null>(null),[quotaLoading,setQuotaLoading]=useState(false),[quotaError,setQuotaError]=useState("");
+  const [quotaOpen,setQuotaOpen]=useState(false),[quotaData,setQuotaData]=useState<R2UsageReport|null>(null),[quotaLoading,setQuotaLoading]=useState(false),[quotaError,setQuotaError]=useState(""),[cleaningUploads,setCleaningUploads]=useState(false),[cleaningKey,setCleaningKey]=useState(""),[incompleteOpen,setIncompleteOpen]=useState(false);
   const [dropManagerOpen,setDropManagerOpen]=useState(false),[drops,setDrops]=useState<DropRecord[]>([]),[dropsLoading,setDropsLoading]=useState(false),[dropCreating,setDropCreating]=useState(false),[dropRevokingId,setDropRevokingId]=useState("");
   const [dropTitle,setDropTitle]=useState(""),[dropNote,setDropNote]=useState(""),[dropFolderId,setDropFolderId]=useState(""),[dropHours,setDropHours]=useState(72),[dropMaxFiles,setDropMaxFiles]=useState(0),[dropMaxMb,setDropMaxMb]=useState(640000),[dropError,setDropError]=useState("");
   const previewAbort=useRef<AbortController|null>(null);
@@ -359,7 +458,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   const [folders,setFolders]=useState<Folder[]>([]),[noteFolders,setNoteFolders]=useState<Folder[]>([]),[folderId,setFolderId]=useState(""),[selected,setSelected]=useState<string[]>([]),[folderAction,setFolderAction]=useState<FolderAction|null>(null);
   const [objectStorage,setObjectStorage]=useState(false);
   const [repoDiskBytes,setRepoDiskBytes]=useState(0);
-  const [covers,setCovers]=useState<Record<Section,HeroCover|null>>({files:null,notes:null}),[coverDrag,setCoverDrag]=useState(false),[coverBusy,setCoverBusy]=useState(false);
+  const [covers,setCovers]=useState<Record<Section,HeroCover|null>>(()=>readCachedCovers(resolvePublicAssetUrls)),[coverDrag,setCoverDrag]=useState(false),[coverBusy,setCoverBusy]=useState(false);
   const [sortOpen,setSortOpen]=useState(false);
   const [snowOn,setSnowOn]=useState(()=>{
     try{return localStorage.getItem("wuyan_snow_v1")!=="off"}catch{return true}
@@ -396,14 +495,47 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
       function resolve(slot:Section){
         const next=normalizeCoverMeta(pubCovers?.[slot],resolvePublicAssetUrls);
         const previous=current[slot];
-        if(previous&&next&&previous.path===next.path&&previous.updatedAt===next.updatedAt)return previous;
+        if(
+          previous&&next&&
+          previous.path===next.path&&
+          previous.updatedAt===next.updatedAt&&
+          previous.fit===next.fit&&
+          previous.pos===next.pos&&
+          previous.placeholder===next.placeholder
+        )return previous;
         return next;
       }
-      return {files:resolve("files"),notes:resolve("notes")};
+      const nextCovers={files:resolve("files"),notes:resolve("notes")};
+      writeCachedCovers(nextCovers);
+      return nextCovers;
     });
   },[]);
 
+  useEffect(()=>{
+    const revision=coverRevision.current;
+    let active=true;
+    readFastCoverCatalog()
+      .then(pubCovers=>{
+        if(!active||revision!==coverRevision.current||coverRevision.current%2!==0)return;
+        syncCoversFromPublic(pubCovers);
+      })
+      .catch(()=>{});
+    return ()=>{active=false;};
+  },[syncCoversFromPublic]);
+
   const cover=covers[section];
+  const otherCover=covers[section==="files"?"notes":"files"];
+
+  useEffect(()=>{
+    if(!otherCover)return;
+    const win=window as Window & {requestIdleCallback?:(cb:()=>void,opts?:{timeout:number})=>number;cancelIdleCallback?:(id:number)=>void};
+    if(typeof win.requestIdleCallback==="function"){
+      const id=win.requestIdleCallback(()=>prefetchCoverImage(otherCover),{timeout:1500});
+      return ()=>win.cancelIdleCallback?.(id);
+    }
+    const timer=window.setTimeout(()=>prefetchCoverImage(otherCover),320);
+    return ()=>window.clearTimeout(timer);
+  },[otherCover]);
 
   async function applyCoverFile(file:File|undefined){
     if(!ready){onLogin();return;}
@@ -417,8 +549,13 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
       setCovers(curr=>({...curr,[slot]:prepared}));
       const meta=await saveCloudCover(slot,prepared);
       const synced=normalizeCoverMeta(meta,resolvePublicAssetUrls);
+      if(synced) void primeCoverCache(synced,prepared.bytes,prepared.mime);
       // Keep data URL displayed in current session for instant rendering while storing synced cloud path
-      setCovers(curr=>({...curr,[slot]:synced?{...synced,src:prepared.src,fallbackSrc:synced.src}:prepared}));
+      setCovers(curr=>{
+        const nextCovers={...curr,[slot]:synced?{...synced,src:prepared.src,fallbackSrc:synced.src}:prepared};
+        writeCachedCovers({...nextCovers,[slot]:synced||prevCover});
+        return nextCovers;
+      });
       const mode=resolveCoverMode(prepared);
       const label=slot==="files"?"文件仓库":"个人博客";
       setNotice(mode==="contain"?`已将${label}封面同步至云端（自动完整自适应展示）`:`已将${label}封面同步至云端，所有设备均可看到`);
@@ -441,7 +578,13 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     setCovers(curr=>({...curr,[slot]:next}));
     markCoverBusy(true);
     try{
-      await updateCloudCoverMeta(slot,{fit:nextFit});
+      const saved=await updateCloudCoverMeta(slot,{fit:nextFit});
+      const synced=normalizeCoverMeta(saved,resolvePublicAssetUrls);
+      setCovers(curr=>{
+        const merged={...curr,[slot]:synced?{...synced,src:current.src.startsWith("data:")?current.src:synced.src}:next};
+        writeCachedCovers({...merged,[slot]:synced||next});
+        return merged;
+      });
       setNotice(`已同步显示模式：${fitLabels[nextFit]}`);
     }catch(err){
       setCovers(curr=>({...curr,[slot]:current}));
@@ -462,7 +605,13 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     setCovers(curr=>({...curr,[slot]:next}));
     markCoverBusy(true);
     try{
-      await updateCloudCoverMeta(slot,{pos:nextPos});
+      const saved=await updateCloudCoverMeta(slot,{pos:nextPos});
+      const synced=normalizeCoverMeta(saved,resolvePublicAssetUrls);
+      setCovers(curr=>{
+        const merged={...curr,[slot]:synced?{...synced,src:current.src.startsWith("data:")?current.src:synced.src}:next};
+        writeCachedCovers({...merged,[slot]:synced||next});
+        return merged;
+      });
       setNotice(`已同步裁切对齐：${posLabels[nextPos]}`);
     }catch(err){
       setCovers(curr=>({...curr,[slot]:current}));
@@ -477,13 +626,21 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     if(coverBusy)return;
     const slot=section;
     const prevCover=covers[slot];
-    setCovers(curr=>({...curr,[slot]:null}));
+    setCovers(curr=>{
+      const nextCovers={...curr,[slot]:null};
+      writeCachedCovers(nextCovers);
+      return nextCovers;
+    });
     markCoverBusy(true);
     try{
       await clearCloudCover(slot);
       setNotice(`已清除云端${slot==="files"?"文件仓库":"个人博客"}封面，恢复默认玻璃视觉`);
     }catch(err){
-      setCovers(curr=>({...curr,[slot]:prevCover}));
+      setCovers(curr=>{
+        const nextCovers={...curr,[slot]:prevCover};
+        writeCachedCovers(nextCovers);
+        return nextCovers;
+      });
       setNotice((err as Error).message);
     }finally{
       markCoverBusy(false);
@@ -730,6 +887,49 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     }finally{
       setQuotaLoading(false);
     }
+  }
+
+  async function handleAbortIncompleteUploads(opts:{force?:boolean,key?:string}={}){
+    if(cleaningUploads)return;
+    if(busy){
+      setQuotaError("当前正在上传文件，请等上传完成后再清理未完成分片。");
+      return;
+    }
+    setCleaningUploads(true);
+    setCleaningKey(opts.key||"");
+    setQuotaError("");
+    try{
+      const res=await abortIncompleteUploads(opts);
+      if(res?.report) setQuotaData(res.report);
+      if(!res?.ok){
+        setQuotaError(res?.error||"清理未完成分片失败，请稍后重试。");
+        return;
+      }
+      if(res.aborted>0){
+        if((res.remaining??0)===0) setIncompleteOpen(false);
+        setNotice(`已清理 ${res.aborted} 个未完成分片${res.skippedRecent>0?`（已跳过 ${res.skippedRecent} 个 1 分钟内刚发起的上传）`:""}`);
+      }else if(res.skippedRecent>0){
+        setNotice(`跳过 ${res.skippedRecent} 个 1 分钟内刚发起的上传（防止误清正在上传的文件）`);
+      }else{
+        setIncompleteOpen(false);
+        setNotice("桶内当前已无未完成的分片上传");
+      }
+    }catch(err){
+      setQuotaError((err as Error).message||"清理未完成分片失败");
+    }finally{
+      setCleaningUploads(false);
+      setCleaningKey("");
+    }
+  }
+
+  function formatRelativeAge(iso:string){
+    const ts=Date.parse(iso||"");
+    if(!Number.isFinite(ts))return "";
+    const sec=Math.max(0,Math.floor((Date.now()-ts)/1000));
+    if(sec<60)return "刚刚";
+    if(sec<3600)return `${Math.floor(sec/60)} 分钟前`;
+    if(sec<86400)return `${Math.floor(sec/3600)} 小时前`;
+    return `${Math.floor(sec/86400)} 天前`;
   }
 
   function openQuotaModal(){
@@ -1307,23 +1507,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
         >
           <div className={"heroStage mode-"+effectiveCoverMode+" pos-"+(cover?.pos||"center")}>
             {cover?(
-              <>
-                {effectiveCoverMode==="contain"&&(
-                  <img
-                    className="heroImgBackdrop"
-                    src={cover.src}
-                    alt=""
-                    aria-hidden="true"
-                    onError={e=>{if(cover.fallbackSrc&&e.currentTarget.getAttribute('src')!==cover.fallbackSrc)e.currentTarget.src=cover.fallbackSrc}}
-                  />
-                )}
-                <img
-                  className="heroImgMain"
-                  src={cover.src}
-                  alt={cover.name||"主卡片自定义图片"}
-                  onError={e=>{if(cover.fallbackSrc&&e.currentTarget.getAttribute('src')!==cover.fallbackSrc)e.currentTarget.src=cover.fallbackSrc}}
-                />
-              </>
+              <HeroCoverMedia cover={cover} mode={effectiveCoverMode}/>
             ):(
               <DefaultHeroArtwork cloud={cloud}/>
             )}
@@ -1987,7 +2171,11 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
               const classAStat=quotaMeter(classAUsed,quotaData.limits.classA);
               const classBStat=quotaMeter(classBUsed,quotaData.limits.classB);
               const extraObjects=Math.max(0,quotaData.live.objectCount-r2Count);
-              const pendingUploads=a.ok&&a.bucket?a.bucket.uploadCount:0;
+              const liveIncomplete=quotaData.live.incompleteUploads;
+              const analyticsPending=a.ok&&a.bucket?a.bucket.uploadCount:0;
+              const livePending=liveIncomplete?.ok?liveIncomplete.count:null;
+              const pendingUploads=livePending!==null?livePending:analyticsPending;
+              const canCleanup=Boolean(liveIncomplete?.supported&&(pendingUploads>0||analyticsPending>0));
               const breakdown=a.ok&&a.bucket?.breakdown?a.bucket.breakdown:[];
               return (
                 <>
@@ -2003,7 +2191,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
                       <div className="quotaCardHead">
                         <div>
                           <strong>存储空间</strong>
-                          <span className="quotaCardSub">Standard 免费额度 10 GB / 月</span>
+                          <span className="quotaCardSub">Standard 免费额度 10 GB / 月 · 已启用 7 天未完成分片自动清理</span>
                         </div>
                         <span className={"quotaPct"+storageStat.level}>{storageStat.label}</span>
                       </div>
@@ -2015,8 +2203,79 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
                       <div className="quotaMetaLine">
                         <span>桶内实时对象 {fmtCount(quotaData.live.objectCount)}{quotaData.live.truncated?"+":""} 个</span>
                         <span>目录已登记 {fmtCount(r2Count)} 个（{sizeDecimal(r2Bytes)}）</span>
-                        {pendingUploads>0&&<span className="quotaTagWarn">进行中/未完成分片：{pendingUploads} 个</span>}
+                        {pendingUploads>0&&(
+                          <button
+                            type="button"
+                            className={"quotaTagWarnBtn"+(incompleteOpen?" isOpen":"")}
+                            aria-expanded={incompleteOpen}
+                            onClick={()=>setIncompleteOpen(v=>!v)}
+                            title="点击查看未完成分片明细"
+                          >
+                            <span>未完成分片：{pendingUploads}{liveIncomplete?.truncated?"+":""} 个</span>
+                            <ChevronDown size={13} className="quotaTagChevron"/>
+                          </button>
+                        )}
+                        {livePending===0&&analyticsPending>0&&(
+                          <span className="quotaTagOk">未完成分片已清空（账单统计延迟更新中）</span>
+                        )}
+                        {canCleanup&&pendingUploads>0&&(
+                          <button
+                            type="button"
+                            className="quotaCleanupBtn"
+                            disabled={cleaningUploads||quotaLoading||busy}
+                            onClick={()=>handleAbortIncompleteUploads()}
+                          >
+                            {cleaningUploads&&!cleaningKey?"清理中…":"一键清理分片"}
+                          </button>
+                        )}
                       </div>
+                      {pendingUploads>0&&incompleteOpen&&(
+                        <div className="quotaIncompleteBox">
+                          <div className="quotaIncompleteHead">
+                            <strong>未完成分片明细</strong>
+                            <span>对象键 · 发起时间 · 已传分片</span>
+                          </div>
+                          {liveIncomplete?.ok&&liveIncomplete.items.length>0?(
+                            <ul className="quotaIncompleteList">
+                              {liveIncomplete.items.map(item=>{
+                                const age=formatRelativeAge(item.initiated);
+                                const partsText=typeof item.partCount==="number"
+                                  ? `${item.partCount}${item.partsTruncated?"+":""} 个分片 · ${sizeDecimal(item.uploadedBytes||0)}`
+                                  : "已传分片数未知";
+                                const isThisCleaning=cleaningUploads&&cleaningKey===item.key;
+                                return (
+                                  <li key={item.key+item.initiated} className="quotaIncompleteItem">
+                                    <div className="quotaIncompleteMain">
+                                      <code className="quotaIncompleteKey" title={item.key}>{item.key}</code>
+                                      <div className="quotaIncompleteSub">
+                                        <span>发起于 {item.initiated?fmtTime(item.initiated):"未知"}{age?`（${age}）`:""}</span>
+                                        <span>{partsText}</span>
+                                      </div>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      className="quotaItemCleanBtn"
+                                      disabled={cleaningUploads||quotaLoading||busy}
+                                      onClick={()=>handleAbortIncompleteUploads({key:item.key,force:true})}
+                                    >
+                                      {isThisCleaning?"清理中…":"清理"}
+                                    </button>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          ):(
+                            <p className="quotaHint">
+                              {liveIncomplete?.error
+                                ? liveIncomplete.error
+                                : !liveIncomplete?.supported
+                                  ? "当前尚未配置 R2 直传密钥，暂无法读取具体对象键（7 天后由 R2 自动清理）。"
+                                  : "暂无实时分片明细，点击底部「立即刷新」可重新检测。"}
+                            </p>
+                          )}
+                          <p className="quotaHint">未完成分片仅在桶内暂存，不会出现在你的文件目录；超过 7 天也会由 R2 自动清理。</p>
+                        </div>
+                      )}
                       {extraObjects>0&&(
                         <p className="quotaHint">桶内对象比目录多 {extraObjects} 个（可能是测速残留或上传中断对象）。</p>
                       )}

@@ -143,8 +143,102 @@ function publicMetadata({ id, name, date, size, folderId }) {
   return { id, name, date, size, folderId: folderId || "", isPublic: true };
 }
 
-async function publicAccess(request, env, path) {
+const COVER_MIME = {
+  webp: "image/webp",
+  png: "image/png",
+  jpg: "image/jpeg",
+  gif: "image/gif",
+  svg: "image/svg+xml",
+  avif: "image/avif",
+};
+
+async function servePublicCover(request, env, ctx, filename) {
+  const ext = filename.split(".").pop()?.toLowerCase() || "";
+  const contentType = COVER_MIME[ext];
+  if (!contentType) return jsonResponse(request, env, { error: "封面格式不受支持。" }, 404);
+
+  const reqUrl = new URL(request.url);
+  const hasVersion = Boolean(reqUrl.searchParams.get("v"));
+  const cache = typeof caches !== "undefined" ? caches.default : null;
+  const cacheKey = new Request(reqUrl.toString(), { method: "GET" });
+  if (cache) {
+    const cached = await cache.match(cacheKey);
+    if (cached) return cached;
+  }
+
+  const owner = env.GITHUB_OWNER || "nalizzl";
+  const siteRepo = env.SITE_REPO || "wuyan-fieldnotes";
+  const version = reqUrl.searchParams.get("v") || "";
+  const upstreamUrl = `https://raw.githubusercontent.com/${owner}/${siteRepo}/main/docs/public/covers/${filename}` +
+    (version ? `?v=${encodeURIComponent(version)}` : "");
+  const upstream = await fetch(upstreamUrl, {
+    headers: { "User-Agent": "wuyan-vault-api" },
+    cache: "no-store",
+  });
+  if (!upstream.ok) {
+    return jsonResponse(request, env, { error: "封面暂不可用。" }, upstream.status === 404 ? 404 : 502);
+  }
+
+  const headers = new Headers({
+    "Content-Type": contentType,
+    "Access-Control-Allow-Origin": "*",
+    "Cache-Control": hasVersion
+      ? "public, max-age=86400, stale-while-revalidate=604800"
+      : "public, max-age=300, stale-while-revalidate=3600",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "sandbox; default-src 'none'",
+  });
+  const response = new Response(upstream.body, { status: 200, headers });
+  if (cache) {
+    ctx.waitUntil(cache.put(cacheKey, response.clone()));
+  }
+  return response;
+}
+
+async function servePublicCoversIndex(request, env, ctx) {
+  const reqUrl = new URL(request.url);
+  const cache = typeof caches !== "undefined" ? caches.default : null;
+  const cacheKey = new Request(reqUrl.origin + "/api/public/covers", { method: "GET" });
+  if (cache && !reqUrl.searchParams.get("t")) {
+    const cached = await cache.match(cacheKey);
+    if (cached) return cached;
+  }
+
+  const owner = env.GITHUB_OWNER || "nalizzl";
+  const siteRepo = env.SITE_REPO || "wuyan-fieldnotes";
+  const upstreamUrl = `https://raw.githubusercontent.com/${owner}/${siteRepo}/main/docs/public/index.json`;
+  const upstream = await fetch(upstreamUrl, {
+    headers: { "User-Agent": "wuyan-vault-api" },
+    cache: "no-store",
+  });
+  if (!upstream.ok) {
+    return jsonResponse(request, env, { error: "无法读取封面配置。" }, upstream.status === 404 ? 404 : 502);
+  }
+  const data = await upstream.json().catch(() => ({}));
+  const headers = new Headers({
+    "Content-Type": "application/json; charset=utf-8",
+    "Access-Control-Allow-Origin": "*",
+    "Cache-Control": "public, max-age=60, stale-while-revalidate=600",
+    "X-Content-Type-Options": "nosniff",
+  });
+  const response = new Response(JSON.stringify({ covers: data.covers || {} }), { status: 200, headers });
+  if (cache) {
+    ctx.waitUntil(cache.put(cacheKey, response.clone()));
+  }
+  return response;
+}
+
+async function publicAccess(request, env, ctx, path) {
   const missing = () => jsonResponse(request, env, { error: "此内容不可访问。" }, 404);
+  if (request.method === "GET") {
+    if (path === "/api/public/covers") {
+      return servePublicCoversIndex(request, env, ctx);
+    }
+    const coverMatch = /^\/api\/public\/cover\/((?:files|notes)\.(?:webp|png|jpg|gif|svg|avif))$/.exec(path);
+    if (coverMatch) {
+      return servePublicCover(request, env, ctx, coverMatch[1]);
+    }
+  }
   const match = /^\/api\/public\/(files|notes)\/([a-zA-Z0-9_-]+)$/.exec(path);
   if (request.method !== "GET" || (!match && path !== "/api/public/catalog")) return missing();
   const repo = env.PRIVATE_REPO || "wuyan-vault-data";
@@ -297,7 +391,7 @@ export default {
       }
 
       if (path.startsWith("/api/storage/")) return await objects.handle(request, env);
-      if (path.startsWith("/api/public/")) return await publicAccess(request, env, path);
+      if (path.startsWith("/api/public/")) return await publicAccess(request, env, ctx, path);
 
       // 2. Owner cross-device single-password login
       if (path === "/api/auth/login" && request.method === "POST") {

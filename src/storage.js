@@ -249,6 +249,16 @@ export function resolvePublicAssetUrls(repoPath, version) {
     const q = version ? '?v=' + encodeURIComponent(version) : '';
     const localUrl = relativeFromDocs(repoPath) + q;
     const remoteUrl = rawRoot + encodeRepoPath(repoPath) + q;
+    const coverMatch = /^docs\/public\/covers\/((?:files|notes)\.[a-z0-9]+)$/i.exec(repoPath || '');
+    if (coverMatch) {
+        const file = encodeURIComponent(coverMatch[1]);
+        return {
+            src: localUrl,
+            edgeSrc: workerOrigins[0] + '/api/public/cover/' + file + q,
+            edgeFallbackSrc: workerOrigins[1] + '/api/public/cover/' + file + q,
+            fallbackSrc: remoteUrl,
+        };
+    }
     return {src: localUrl, fallbackSrc: remoteUrl};
 }
 
@@ -360,12 +370,55 @@ async function publicResponse(path) {
     return response;
 }
 
+export async function readFastCoverCatalog() {
+    const localUrl = relativeFromDocs(publicIndexPath) + '?t=' + Date.now();
+    if (isLocalHost()) {
+        const res = await fetch(localUrl, {cache: 'no-store', referrerPolicy: 'no-referrer'});
+        if (!res.ok) throw new Error('无法读取本地封面配置。');
+        const data = await res.json();
+        return data.covers || {};
+    }
+    const fetchJson = async (url, signal) => {
+        const res = await fetch(url, {cache: 'no-store', referrerPolicy: 'no-referrer', signal});
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        if (!data || typeof data !== 'object') throw new Error('Invalid cover catalog');
+        return data.covers || {};
+    };
+    const acLocal = new AbortController();
+    const acEdge = new AbortController();
+    const timeout = setTimeout(() => {
+        acLocal.abort();
+        acEdge.abort();
+    }, 8000);
+    let triggerEdge;
+    const edgeGate = new Promise(resolve => { triggerEdge = resolve; });
+    const headStart = setTimeout(() => triggerEdge(), 220);
+
+    const localTask = fetchJson(localUrl, acLocal.signal)
+        .then(covers => { clearTimeout(headStart); acEdge.abort(); return covers; })
+        .catch(err => { clearTimeout(headStart); triggerEdge(); throw err; });
+    const edgeTask = edgeGate
+        .then(() => {
+            if (acEdge.signal.aborted) throw new Error('Aborted');
+            return fetchJson(workerOrigins[0] + '/api/public/covers', acEdge.signal);
+        })
+        .then(covers => { acLocal.abort(); return covers; });
+
+    try {
+        return await Promise.any([localTask, edgeTask]);
+    } finally {
+        clearTimeout(headStart);
+        clearTimeout(timeout);
+    }
+}
+
 export async function readPublicCatalog() {
-    const [catalog, coverIndex] = await Promise.all([
+    const [catalog, covers] = await Promise.all([
         publicResponse('catalog').then(response => response.json()),
-        fetchPublicJson(publicIndexPath).catch(() => ({})),
+        readFastCoverCatalog().catch(() => fetchPublicJson(publicIndexPath).then(d => d.covers || {}).catch(() => ({}))),
     ]);
-    return {...catalog, covers: coverIndex.covers || {}};
+    return {...catalog, covers};
 }
 
 export async function readOwnerCoverCatalog() {
@@ -388,6 +441,7 @@ export async function saveCloudCover(slot, coverData) {
         height: coverData.height || 1000,
         fit: coverData.fit || 'auto',
         pos: coverData.pos || 'center',
+        ...(coverData.placeholder ? {placeholder: coverData.placeholder} : {}),
         updatedAt,
     };
     await changeRepo(siteRepo, publicIndexPath, 'Update ' + slot + ' cover image', async (publicCatalog, changes, revision) => {
@@ -1361,6 +1415,28 @@ export async function readR2Usage(fresh = false) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `读取 R2 额度失败（${res.status}）。`);
+    return data;
+}
+
+export async function abortIncompleteUploads(options = {}) {
+    if (authMode !== 'worker' || !credential) {
+        throw new Error('请使用云端密码登录后清理未完成分片。');
+    }
+    const payload = typeof options === 'boolean'
+        ? {force: options}
+        : {force: Boolean(options?.force), ...(options?.key ? {key: String(options.key)} : {})};
+    const res = await workerFetch('/api/storage/usage/abort-incomplete', {
+        method: 'POST',
+        headers: {
+            Authorization: 'Bearer ' + credential,
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        cache: 'no-store',
+        referrerPolicy: 'no-referrer',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `清理未完成分片失败（${res.status}）。`);
     return data;
 }
 

@@ -1,5 +1,5 @@
 import {maxFileMb, chunkSize, storePart} from "./drop-parts.js";
-import {getR2UsageReport} from "./r2-usage.js";
+import {getR2UsageReport, abortIncompleteMultipartUploads} from "./r2-usage.js";
 import {AwsV4Signer} from "aws4fetch";
 
 const partBytes = 8 * 1024 * 1024;
@@ -122,6 +122,12 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
     if (path === "usage" && request.method === "GET") {
       const fresh = url.searchParams.get("fresh") === "1";
       return reply(await getR2UsageReport(env, { fresh }));
+    }
+    if (path === "usage/abort-incomplete" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const force = Boolean(body?.force);
+      const targetKey = typeof body?.key === "string" ? body.key.trim().slice(0, 256) : "";
+      return reply(await abortIncompleteMultipartUploads(env, { force, targetKey }));
     }
     if (download && ["POST","GET"].includes(request.method)) {
       const item = await editCatalog(env, c => ({value: c.files.find(f => f.id === download[1] && f.storage === "r2")}));
