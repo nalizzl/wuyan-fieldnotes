@@ -8,7 +8,7 @@ async function loadCore() {
     const hedge = setTimeout(startBackup, 1200);
     async function read(url) {
         const response = await fetch(url, {
-            signal: controller.signal, credentials: "omit", referrerPolicy: "no-referrer", integrity: CORE_INTEGRITY,
+            signal: controller.signal, credentials: "omit", referrerPolicy: "no-referrer", integrity: CORE_INTEGRITY, cache: "force-cache",
         });
         if (!response.ok || !response.body) throw new Error("Reader download failed");
         return new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).json();

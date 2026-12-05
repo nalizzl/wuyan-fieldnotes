@@ -21,4 +21,5 @@ await build({
     define: {CORE_VERSION: JSON.stringify(version), CORE_INTEGRITY: JSON.stringify("sha256-" + digest.toString("base64"))},
 });
 const html = await readFile("docs/reader.html", "utf8");
-await writeFile("docs/reader.html", html.replace(/reader-boot\.js\?v=[\w-]+/, "reader-boot.js?v=" + version));
+const bootVersion = createHash("sha256").update(await readFile("docs/reader-boot.js")).digest("hex").slice(0, 16);
+await writeFile("docs/reader.html", html.replace(/reader-boot\.js\?v=[\w-]+/, "reader-boot.js?v=" + bootVersion));
