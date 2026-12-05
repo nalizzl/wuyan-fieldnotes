@@ -35,8 +35,13 @@ async function render(number) {
         status.textContent = "此页无法显示，请下载原文件查看。";
         current = number;
     }
+    notifyParent();
     prev.disabled = current <= 1;
     next.disabled = current >= pdf.numPages;
+}
+
+function notifyParent() {
+    if (parent !== window) parent.postMessage("wuyan-pdf-displayed", location.origin);
 }
 
 async function openReader() {
@@ -68,6 +73,7 @@ async function load() {
     } catch (error) {
         status.textContent = "无法打开 PDF。" + (error.message?.match(/[一-鿿]/) ? error.message : "请重试或下载原文件查看。");
         retry.hidden = false;
+        notifyParent();
     }
 }
 retry.onclick = () => pdf ? render(current) : load();

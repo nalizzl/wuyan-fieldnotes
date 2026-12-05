@@ -1372,10 +1372,16 @@ dialog.previewDialog {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
 }
 .previewBody.kind-pdf {
+  position: relative;
   display: block;
   height: min(68vh, 660px);
   min-height: 80px;
   flex: 0 1 auto;
+}
+.readerStatus {
+  position: absolute;
+  inset: 0;
+  background: var(--panel, white);
 }
 .previewFrame {
   display: block;

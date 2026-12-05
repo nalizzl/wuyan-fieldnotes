@@ -254,6 +254,35 @@ function DefaultHeroArtwork({cloud}:{cloud:boolean}){
   );
 }
 
+function PdfPreview({url,name}:{url:string,name:string}){
+  const frame=useRef<HTMLIFrameElement>(null);
+  const [attempt,setAttempt]=useState(0);
+  const [state,setState]=useState<"loading"|"slow"|"ready">("loading");
+  useLayoutEffect(()=>{
+    const timer=window.setTimeout(()=>setState("slow"),15000);
+    const onMessage=(event:MessageEvent)=>{
+      if(event.origin!==location.origin||event.source!==frame.current?.contentWindow||event.data!=="wuyan-pdf-displayed")return;
+      clearTimeout(timer);
+      setState("ready");
+    };
+    window.addEventListener("message",onMessage);
+    return ()=>{
+      clearTimeout(timer);
+      window.removeEventListener("message",onMessage);
+    };
+  },[attempt]);
+  return <>
+    <iframe key={attempt} ref={frame} className="previewFrame" src={"./reader.html?v=preview3#blob="+encodeURIComponent(url)} title={"预览 "+name}/>
+    {state!=="ready"&&<div className="previewFallback readerStatus" role="status">
+      <strong>{state==="slow"?"阅读器打开较慢":"文件已接收，正在打开 PDF…"}</strong>
+      {state==="slow"&&<>
+        <small>可以重新打开阅读器，或点击「下载原文件」在手机或电脑上查看。</small>
+        <button className="btn" onClick={()=>{setState("loading");setAttempt(n=>n+1)}}>重新打开阅读器</button>
+      </>}
+    </div>}
+  </>;
+}
+
 export default function Home({ready,authMode="",hasSavedVault=false,restoring=false,onLogin}:{ready:boolean,authMode?:"worker"|"pat"|"",hasSavedVault?:boolean,restoring?:boolean,onLogin:()=>void}){
   const [section,setSection]=useState<Section>("files"),[files,setFiles]=useState<Entry[]>([]),[notes,setNotes]=useState<Entry[]>([]);
   const [category,setCat]=useState(""),[q,setQ]=useState(""),[sort,setSort]=useState("date"),[visFilter,setVisFilter]=useState<VisFilter>("all");
@@ -1905,7 +1934,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
                   <button className="btn" onClick={()=>openFilePreview(preview.item)}>重试预览</button>
                 </div>
               ):preview.kind==="pdf"&&preview.url?(
-                <iframe className="previewFrame" src={"./reader.html?v=preview2#blob="+encodeURIComponent(preview.url)} title={"预览 "+preview.item.name}/>
+                <PdfPreview key={preview.url} url={preview.url} name={preview.item.name}/>
               ):preview.kind==="image"&&preview.url?(
                 <img className="previewImage" key={preview.url} src={preview.url} onError={e=>mediaPreviewFailed(e.currentTarget.src)} alt={preview.item.name}/>
               ):preview.kind==="video"&&preview.url?(
@@ -1937,7 +1966,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
             <div className="end previewFooter">
               {preview.url&&(
                 <a className="outline"
-                  href={preview.kind==="pdf"?"./reader.html?v=preview2#"+(preview.item.isPublic?"file="+encodeURIComponent(preview.item.id)+"&name="+encodeURIComponent(preview.item.name):"blob="+encodeURIComponent(preview.url)):preview.url}
+                  href={preview.kind==="pdf"?"./reader.html?v=preview3#"+(preview.item.isPublic?"file="+encodeURIComponent(preview.item.id)+"&name="+encodeURIComponent(preview.item.name):"blob="+encodeURIComponent(preview.url)):preview.url}
                   target={preview.kind==="pdf"&&preview.item.isPublic?"_self":"_blank"} rel="noreferrer">
                   <ExternalLink size={15}/>{preview.kind==="pdf"?"独立阅读":"新窗口打开"}
                 </a>
