@@ -1,4 +1,4 @@
-import {objectStorage, serveObject} from "./object-storage.js";
+import {objectStorage, serveObject, directUploadAvailable} from "./object-storage.js";
 
 const SESSION_TTL_REMEMBER = 7 * 24 * 60 * 60; // 7 days
 const SESSION_TTL_SHORT = 12 * 60 * 60;        // 12 hours
@@ -289,6 +289,7 @@ export default {
         return jsonResponse(request, env, {
           ok: true,
           objectStorage: Boolean(env.FILES),
+          directUploads: directUploadAvailable(env),
           configured: Boolean(env.GITHUB_PAT && env.LOGIN_PASSWORD),
         });
       }

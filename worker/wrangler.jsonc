@@ -24,6 +24,8 @@
     }
   ],
   "vars": {
+    "R2_ACCOUNT_ID": "2f7335670227e682f30e2ce2a37911a3",
+    "R2_BUCKET_NAME": "wuyan-vault-files",
     "GITHUB_OWNER": "nalizzl",
     "PRIVATE_REPO": "wuyan-vault-data",
     "SITE_REPO": "wuyan-fieldnotes",

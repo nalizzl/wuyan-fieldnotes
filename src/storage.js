@@ -442,6 +442,7 @@ export async function readVaultData() {
         folders: catalog.folders,
         noteFolders: catalog.noteFolders,
         repoDiskBytes: Math.max(0, Number(repoInfo?.size || 0) * 1024),
+        directUploads: authMode === 'worker' && (await findWorkerRoute()).health.directUploads === true,
         objectStorage: authMode === 'worker' && (await findWorkerRoute()).health.objectStorage === true,
     };
 }
@@ -500,9 +501,9 @@ function createProgressMeter(direction, totalBytes, totalCount, emit) {
     };
 }
 
-function xhrJson(url, {method = 'GET', headers = {}, body = undefined, onUploadProgress = undefined} = {}) {
+function xhrJson(url, {method = 'GET', headers = {}, body = undefined, onUploadProgress = undefined, timeoutMs = 0} = {}) {
     if (typeof XMLHttpRequest === 'undefined') {
-        return fetch(url, {method, headers, body, cache: 'no-store', referrerPolicy: 'no-referrer'}).then(async response => {
+        return fetch(url, {method, headers, body, cache: 'no-store', referrerPolicy: 'no-referrer', signal:timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined}).then(async response => {
             const result = await response.json().catch(() => ({}));
             if (!response.ok) throw Object.assign(new Error(result.error || '文件传输失败。'), {status: response.status});
             return result;
@@ -511,6 +512,8 @@ function xhrJson(url, {method = 'GET', headers = {}, body = undefined, onUploadP
     return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         xhr.open(method, url, true);
+        xhr.timeout = timeoutMs;
+        xhr.ontimeout = () => reject(new Error('传输超时，请重试。'));
         for (const [key, value] of Object.entries(headers)) {
             if (value !== undefined && value !== null) xhr.setRequestHeader(key, String(value));
         }
@@ -539,11 +542,11 @@ function xhrJson(url, {method = 'GET', headers = {}, body = undefined, onUploadP
     });
 }
 
-async function storageUploadRequest(path, method, body, extraHeaders = {}, onUploadProgress = undefined) {
+async function storageUploadRequest(path, method, body, extraHeaders = {}, onUploadProgress = undefined, timeoutMs = 0) {
     const route = await findWorkerRoute();
     const headers = {...extraHeaders, Authorization: 'Bearer ' + credential};
     try {
-        return await xhrJson(route.origin + '/api/storage/' + path, {method, headers, body, onUploadProgress});
+        return await xhrJson(route.origin + '/api/storage/' + path, {method, headers, body, onUploadProgress, timeoutMs});
     } catch (error) {
         if (!error.status) routeProbe = undefined;
         throw error;
@@ -618,6 +621,61 @@ async function retryTransfer(send) {
     }
 }
 
+let preferDirectUpload = false;
+
+async function directPart(base, query, number, part, onProgress) {
+    const {url} = await storageRequest(base + 'sign-part' + query, 'POST', {number, size:part.size});
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        const fail = () => reject(new Error('R2 直传未成功，请检查网络和存储桶跨域设置。'));
+        xhr.open('PUT', url);
+        xhr.timeout = 120000;
+        xhr.onerror = xhr.ontimeout = xhr.onabort = fail;
+        if (onProgress) xhr.upload.onprogress = e => onProgress(e.loaded, part.size);
+        xhr.onload = () => {
+            const etag = xhr.getResponseHeader('ETag')?.replace(/^"|"$/g, '');
+            if (xhr.status < 200 || xhr.status >= 300 || !etag) return fail();
+            resolve({partNumber:number, etag});
+        };
+        xhr.send(part);
+    });
+}
+
+function relayPart(base, query, number, part, onProgress, timeoutMs = 0) {
+    return storageUploadRequest(base + 'part' + query, 'PUT', part, {'X-Upload-Part':String(number)}, onProgress, timeoutMs);
+}
+
+// Reuse one part number so that the benchmark never creates a catalog entry.
+export async function compareUploadRoutes(onStage) {
+    preferDirectUpload = false;
+    const size = 8 * 1024 * 1024;
+    const bytes = new Uint8Array(size);
+    for (let i = 0; i < size; i += 65536) crypto.getRandomValues(bytes.subarray(i, i + 65536));
+    const part = new Blob([bytes]);
+    const {id, uploadId} = await storageRequest('uploads', 'POST', {name:'upload-route-check.bin', size, folderId:''});
+    const base = 'uploads/' + encodeURIComponent(id) + '/';
+    const query = '?uploadId=' + encodeURIComponent(uploadId);
+    const totals = {direct:0, relay:0};
+    let expectedTag;
+    try {
+        const order = ['relay','direct','direct','relay'];
+        for (const [i, route] of order.entries()) {
+            onStage((route === 'relay' ? '当前线路' : 'R2 直传') + ' · ' + (i + 1) + '/4');
+            const start = performance.now();
+            const result = route === 'relay' ? await relayPart(base, query, 1, part, undefined, 120000)
+                : await directPart(base, query, 1, part);
+            totals[route] += performance.now() - start;
+            const tag = result.etag.replace(/^"|"$/g, '');
+            if (expectedTag && tag !== expectedTag) throw new Error('两条线路返回的分片校验值不同。');
+            expectedTag = tag;
+        }
+    } finally {
+        await retryTransfer(() => storageRequest(base + 'abort' + query, 'DELETE'));
+    }
+    preferDirectUpload = totals.direct < totals.relay * 0.85;
+    return {direct: totals.direct / 2000, relay: totals.relay / 2000, useDirect:preferDirectUpload};
+}
+
 async function uploadObject(file, folderId, onBytesProgress) {
     // Remember only transfer receipts. Check the actual bytes before reusing a part.
     const fingerprint = JSON.stringify([folderId || '', file.name, file.size, file.lastModified]);
@@ -661,17 +719,18 @@ async function uploadObject(file, folderId, onBytesProgress) {
                 if (!receipt || receipt.hash !== hash) {
                     const result = await retryTransfer(() => {
                         partLoaded[index] = 0;
-                        return storageUploadRequest(
-                            base + 'part' + query,
-                            'PUT',
-                            part,
-                            {'X-Upload-Part': String(index + 1)},
-                            (loaded, total) => {
-                                const scaled = total > 0 ? Math.min(part.size, Math.round((loaded / total) * part.size)) : Math.min(part.size, loaded);
-                                partLoaded[index] = scaled;
-                                onBytesProgress?.(sumLoaded(), '分片并行传输中');
-                            }
-                        );
+                        const progress = (loaded, total) => {
+                            const scaled = total > 0 ? Math.round((loaded / total) * part.size) : loaded;
+                            partLoaded[index] = Math.min(part.size, scaled);
+                            onBytesProgress?.(sumLoaded(), '分片并行传输中');
+                        };
+                        if (preferDirectUpload) {
+                            return directPart(base, query, index + 1, part, progress).catch(() => {
+                                preferDirectUpload = false;
+                                return relayPart(base, query, index + 1, part, progress);
+                            });
+                        }
+                        return relayPart(base, query, index + 1, part, progress);
                     });
                     receipt = {hash, part: result};
                     state.receipts[index] = receipt;

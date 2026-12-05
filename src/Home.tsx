@@ -13,7 +13,7 @@ import SnowScene from "./SnowScene";
 import {FolderDialog,type FolderAction,type Folder} from "../components/folder-dialog";
 import {
   request, readVaultData, readPublicCatalog, readPublicNote,
-  uploadFiles, download, downloadNote, downloadBatch, fetchFileBlob, previewKindFor, saveBlobLocally,
+  compareUploadRoutes, uploadFiles, download, downloadNote, downloadBatch, fetchFileBlob, previewKindFor, saveBlobLocally,
   setVisibility, setVisibilityBatch, deleteItemsBatch, moveItemsBatch, removeFolder, getPublicUrl,
   resolvePublicAssetUrls, readOwnerCoverCatalog, saveCloudCover, updateCloudCoverMeta, clearCloudCover,
   listDrops, createDrop, revokeDrop
@@ -287,6 +287,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   const [section,setSection]=useState<Section>("files"),[files,setFiles]=useState<Entry[]>([]),[notes,setNotes]=useState<Entry[]>([]);
   const [category,setCat]=useState(""),[q,setQ]=useState(""),[sort,setSort]=useState("date"),[visFilter,setVisFilter]=useState<VisFilter>("all");
   const [busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[loadError,setLoadError]=useState("");
+  const [directAvailable,setDirectAvailable]=useState(false),[testRunning,setTestRunning]=useState(false),[routeMessage,setRouteMessage]=useState("");
   const [uploadTransfer,setUploadTransfer]=useState<TransferProgress|null>(null);
   const [taskTransfer,setTaskTransfer]=useState<TransferProgress|null>(null),[notice,setNotice]=useState(""),[drag,setDrag]=useState(false);
   const [downloadingId,setDownloadingId]=useState("");
@@ -581,7 +582,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
       setFolders(vault.folders.sort((a:Folder,b:Folder)=>a.name.localeCompare(b.name,"zh")));
       setNoteFolders(vault.noteFolders.sort((a:Folder,b:Folder)=>a.name.localeCompare(b.name,"zh")));
       if(ownerCovers&&canSyncCover())syncCoversFromPublic(ownerCovers);
-      setObjectStorage(vault.objectStorage);setRepoDiskBytes(vault.repoDiskBytes);
+      setDirectAvailable(vault.directUploads);setObjectStorage(vault.objectStorage);setRepoDiskBytes(vault.repoDiskBytes);
       setLoaded(true);
     }catch(err){if(token===seq.current)setLoadError((err as Error).message)}
   },[ready,syncCoversFromPublic]);
@@ -1120,6 +1121,16 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   const quotaTip=ready
     ? `当前文件和笔记 ${sizeText(totalUsedBytes)}，其中 R2 文件 ${sizeText(r2Bytes)}。Git 仓库含历史记录占用 ${sizeText(repoDiskBytes)}。`
     : `当前公开文件与笔记共 ${sizeText(totalUsedBytes)}。`;
+  async function testRoutes(){
+    if(testRunning)return;
+    setTestRunning(true);
+    setRouteMessage("准备测速…");
+    try{
+      const r=await compareUploadRoutes(setRouteMessage);
+      setRouteMessage(`每 8 MiB 平均用时：当前线路 ${r.relay.toFixed(1)} 秒，直传 ${r.direct.toFixed(1)} 秒。${r.useDirect?"本页大文件已优先直传。":"本页继续使用当前线路。"}`);
+    }catch(err){setRouteMessage((err as Error).message)}
+    finally{setTestRunning(false)}
+  }
   const storagePill=(
     <span className="smallstat" title={quotaTip}>
       <HardDrive size={15}/>
@@ -1283,6 +1294,10 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
             <div><span className="eyebrow">CATEGORIES</span><h2>文件分类</h2></div>
             {storagePill}
           </div>
+          {ready&&directAvailable&&<div className="folderActions">
+            <button className="btn" disabled={testRunning||busy} onClick={testRoutes}>上传线路测速（32 MiB）</button>
+            {routeMessage&&<span role="status">{routeMessage}</span>}
+          </div>}
           <div className="grid">
             {types.map(t=>{
               const catEntries=filteredItems.filter(x=>(!folderId||(x.folderId||"")===folderId)&&typeOf(x.name).name===t.name);

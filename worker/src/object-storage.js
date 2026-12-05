@@ -1,7 +1,11 @@
+import {AwsV4Signer} from "aws4fetch";
+
 const partBytes = 8 * 1024 * 1024;
 const maxParts = 10000;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const key = id => "files/" + id;
+
+export const directUploadAvailable = env => Boolean(env.FILES && env.R2_ACCOUNT_ID && env.R2_BUCKET_NAME && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY);
 
 export async function serveObject(request, env, item, headers) {
   if (!env.FILES || !uuid.test(item.id)) return new Response(null, {status: 404, headers});
@@ -154,11 +158,23 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
       const {uploadId} = await env.FILES.createMultipartUpload(key(id), {customMetadata});
       return reply({id, uploadId, partBytes});
     }
-    const upload = /^uploads\/([\da-f-]+)\/(part|complete|abort)$/.exec(path);
+    const upload = /^uploads\/([\da-f-]+)\/(part|sign-part|complete|abort)$/.exec(path);
     if (upload && uuid.test(upload[1])) {
       const [, id, action] = upload;
       const uploadId = url.searchParams.get("uploadId");
       if (!uploadId) return reply({}, 400);
+      if (action === "sign-part" && request.method === "POST") {
+        if (!directUploadAvailable(env)) return reply({error:"直传签名尚未配置。"}, 503);
+        const {number, size} = await request.json();
+        if (!Number.isSafeInteger(number) || number < 1 || number > maxParts ||
+            !Number.isSafeInteger(size) || size < 1 || size > partBytes) return reply({error:"分片无效。"}, 400);
+        const target = new URL("https://" + env.R2_ACCOUNT_ID + ".r2.cloudflarestorage.com/" + env.R2_BUCKET_NAME + "/" + key(id));
+        target.search = new URLSearchParams({uploadId, partNumber:String(number), "X-Amz-Expires":"300"});
+        const signer = new AwsV4Signer({url:target, method:"PUT", service:"s3", region:"auto", signQuery:true,
+          accessKeyId:env.R2_ACCESS_KEY_ID, secretAccessKey:env.R2_SECRET_ACCESS_KEY,
+          headers:{"content-length":String(size)}, allHeaders:true});
+        return reply({url:(await signer.sign()).url.href});
+      }
       const session = env.FILES.resumeMultipartUpload(key(id), uploadId);
       if (action === "part" && request.method === "PUT") {
         const number = Number(request.headers.get("X-Upload-Part") || url.searchParams.get("part"));
