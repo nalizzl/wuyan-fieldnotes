@@ -5,6 +5,7 @@ import {
   ShieldCheck, RefreshCw, FileUp
 } from "lucide-react";
 import {getPublicDropInfo, uploadViaDrop} from "../intake/client";
+import {speedText,transferSummary} from "./transfer-parts";
 import SnowScene from "./SnowScene";
 
 type DropMeta = {
@@ -44,11 +45,6 @@ function sizeText(n: number) {
   if (n < 1024) return n + " B";
   const i = Math.min(4, Math.floor(Math.log(n) / Math.log(1024)));
   return (n / 1024 ** i).toFixed(i === 1 ? 0 : 1) + " " + ["B", "KB", "MB", "GB", "TB"][i];
-}
-
-function speedText(bps?: number) {
-  if (!bps || bps <= 0 || !Number.isFinite(bps)) return "";
-  return sizeText(bps) + "/s";
 }
 
 function etaText(sec?: number) {
@@ -125,6 +121,7 @@ export default function DropPage({token}: {token: string}) {
       }
 
       setRecords((prev) => [{id: recId, name: file.name, size: file.size, status: "uploading", percent: 0, loadedBytes: 0}, ...prev]);
+      const started=performance.now();
       try {
         const res = await uploadViaDrop(token, file, sender, (p: DropUploadProgress) => {
           setRecords((prev) =>
@@ -146,7 +143,7 @@ export default function DropPage({token}: {token: string}) {
         used = res.uploadedBytes ?? used;
         setMeta((curr) => (curr ? {...curr, uploadedBytes:used, uploadedCount: currentCount} : curr));
         setRecords((prev) =>
-          prev.map((r) => (r.id === recId ? {...r, name: res.name || r.name, status: "done", percent: 100, loadedBytes: r.size, detail: "已安全送达"} : r))
+          prev.map((r) => (r.id === recId ? {...r, name: res.name || r.name, status: "done", percent: 100, loadedBytes: r.size, detail: "已送达 · "+transferSummary(r.size,started)} : r))
         );
       } catch (err) {
         setRecords((prev) =>

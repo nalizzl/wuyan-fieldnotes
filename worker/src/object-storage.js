@@ -9,6 +9,15 @@ const key = id => "files/" + id;
 
 export const directUploadAvailable = env => Boolean(env.FILES && env.R2_ACCOUNT_ID && env.R2_BUCKET_NAME && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY);
 
+async function signPart(env, id, uploadId, number, size) {
+  const target = new URL("https://" + env.R2_ACCOUNT_ID + ".r2.cloudflarestorage.com/" + env.R2_BUCKET_NAME + "/" + key(id));
+  target.search = new URLSearchParams({uploadId, partNumber:String(number), "X-Amz-Expires":"300"});
+  const signer = new AwsV4Signer({url:target, method:"PUT", service:"s3", region:"auto", signQuery:true,
+    accessKeyId:env.R2_ACCESS_KEY_ID, secretAccessKey:env.R2_SECRET_ACCESS_KEY,
+    headers:{"content-length":String(size)}, allHeaders:true});
+  return (await signer.sign()).url.href;
+}
+
 export async function serveObject(request, env, item, headers) {
   if (!env.FILES || !uuid.test(item.id)) return new Response(null, {status: 404, headers});
   const range = request.headers.get("Range");
@@ -34,6 +43,8 @@ export async function serveObject(request, env, item, headers) {
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
   headers.set("Accept-Ranges", "bytes");
+  headers.set("Access-Control-Expose-Headers", "Accept-Ranges, Content-Range, ETag");
+  if (obj.httpEtag) headers.set("ETag", obj.httpEtag);
   headers.set("Content-Length", String(length));
   if (partial) headers.set("Content-Range", `bytes ${offset}-${offset+length-1}/${item.size}`);
   return new Response(obj.body, {status: partial ? 206 : 200, headers});
@@ -174,13 +185,20 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
       return reply({entries:stored.length ? await registerFiles(env, stored) : [], failed});
     }
     if (path === "uploads" && request.method === "POST") {
-      const {name, size, folderId} = await request.json();
+      const {name, size, folderId, signFirst} = await request.json();
       if (!Number.isSafeInteger(size) || size < 0 || size > maxFileMb * 1024 * 1024 || typeof name !== "string" || !name.trim() || name.length > 255 || (folderId && (typeof folderId !== "string" || folderId.length > 128))) return reply({error: "文件大小或名称无效。"}, 400);
       const id = crypto.randomUUID();
       const customMetadata = {name, size: String(size), folderId: folderId || "", date: new Date().toISOString()};
       if (!size) return reply({entry: await register(env, id, await env.FILES.put(key(id), "", {customMetadata}), customMetadata)});
       const {uploadId} = await env.FILES.createMultipartUpload(key(id), {customMetadata});
-      return reply({id, uploadId, partBytes:chunkSize(size)});
+      const partBytes = chunkSize(size);
+      const session = {id, uploadId, partBytes};
+      if (signFirst === true && directUploadAvailable(env)) {
+        const count = Math.min(6, Math.ceil(size / partBytes));
+        session.urls = await Promise.all(Array.from({length:count}, (_, i) =>
+          signPart(env, id, uploadId, i + 1, Math.min(partBytes, size - i * partBytes))));
+      }
+      return reply(session);
     }
     const upload = /^uploads\/([\da-f-]+)\/(part|sign-part|complete|abort)$/.exec(path);
     if (upload && uuid.test(upload[1])) {
@@ -192,12 +210,7 @@ export function objectStorage({githubApi, toBase64, requireOwnerSession, corsHea
         const {number, size} = await request.json();
         if (!Number.isSafeInteger(number) || number < 1 || number > maxParts ||
             !Number.isSafeInteger(size) || size < 1 || size > 64 * 1024 * 1024) return reply({error:"分片无效。"}, 400);
-        const target = new URL("https://" + env.R2_ACCOUNT_ID + ".r2.cloudflarestorage.com/" + env.R2_BUCKET_NAME + "/" + key(id));
-        target.search = new URLSearchParams({uploadId, partNumber:String(number), "X-Amz-Expires":"300"});
-        const signer = new AwsV4Signer({url:target, method:"PUT", service:"s3", region:"auto", signQuery:true,
-          accessKeyId:env.R2_ACCESS_KEY_ID, secretAccessKey:env.R2_SECRET_ACCESS_KEY,
-          headers:{"content-length":String(size)}, allHeaders:true});
-        return reply({url:(await signer.sign()).url.href});
+        return reply({url:await signPart(env, id, uploadId, number, size)});
       }
       const session = env.FILES.resumeMultipartUpload(key(id), uploadId);
       if (action === "part" && request.method === "PUT") {

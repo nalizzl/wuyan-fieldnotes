@@ -1,6 +1,6 @@
 const mib = 1024 * 1024;
 export const maxFileMb = 640000;
-export const chunkSize = bytes => Math.max(8, Math.ceil(bytes / (10000 * mib))) * mib;
+export const chunkSize = (bytes, minimumMiB = 5) => Math.max(minimumMiB, Math.ceil(bytes / (10000 * mib))) * mib;
 
 export function inviteUsage(drop, counts, bytes) {
     const uploadedCount = counts[drop.id] || 0;
@@ -36,19 +36,22 @@ export async function receivePart(request, env, drop, action, objects, filename,
         const session = await env.FILES.createMultipartUpload("files/" + id, {customMetadata:{
             name:filename, size:String(size), folderId:drop.folderId || "", date:new Date().toISOString(),
         }});
-        const payload = btoa(JSON.stringify([id,session.uploadId,size]));
+        const partBytes = chunkSize(size);
+        const payload = btoa(JSON.stringify([id,session.uploadId,size,partBytes]));
         const sig = await crypto.subtle.sign("HMAC",key,encode(drop.id + "." + payload));
-        return reply({ticket:payload + "." + btoa(String.fromCharCode(...new Uint8Array(sig))), partBytes:chunkSize(size)});
+        return reply({ticket:payload + "." + btoa(String.fromCharCode(...new Uint8Array(sig))), partBytes});
     }
-    let id, uploadId, size;
+    let id, uploadId, size, partBytes;
     try {
         const [payload,sig] = (request.headers.get("X-Drop-Session") || "").split(".");
         if (!await crypto.subtle.verify("HMAC",key,Uint8Array.from(atob(sig),c=>c.charCodeAt(0)),encode(drop.id + "." + payload))) throw Error();
-        [id,uploadId,size] = JSON.parse(atob(payload));
+        [id,uploadId,size,partBytes] = JSON.parse(atob(payload));
+        // Invitations already uploading at deployment used the previous 8 MiB minimum.
+        partBytes ??= chunkSize(size, 8);
     } catch { return reply({error:"上传会话无效。"}, 403); }
     const objectKey = "files/" + id;
     const session = env.FILES.resumeMultipartUpload(objectKey,uploadId);
-    const partBytes = chunkSize(size), count = Math.ceil(size / partBytes);
+    const count = Math.ceil(size / partBytes);
     if (action === "part") {
         const n = Number(new URL(request.url).searchParams.get("part"));
         const expected = Math.min(partBytes,size-(n-1)*partBytes);

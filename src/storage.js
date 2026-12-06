@@ -1,3 +1,7 @@
+import {receiveFile} from './download-transfer.js';
+import {abortWhenStalled, partProgress, uploadWithMeasuredConcurrency} from './transfer-parts.js';
+import {recordComparison, sendOnUploadRoute} from './upload-routes.js';
+
 const owner = 'nalizzl';
 const privateRepo = 'wuyan-vault-data';
 const siteRepo = 'wuyan-fieldnotes';
@@ -568,6 +572,7 @@ function xhrJson(url, {method = 'GET', headers = {}, body = undefined, onUploadP
         xhr.open(method, url, true);
         xhr.timeout = timeoutMs;
         xhr.ontimeout = () => reject(new Error('传输超时，请重试。'));
+        if (!timeoutMs && body) abortWhenStalled(xhr);
         for (const [key, value] of Object.entries(headers)) {
             if (value !== undefined && value !== null) xhr.setRequestHeader(key, String(value));
         }
@@ -607,51 +612,6 @@ async function storageUploadRequest(path, method, body, extraHeaders = {}, onUpl
     }
 }
 
-async function readResponseBlobWithProgress(response, fallbackSize, itemName, onProgress, resetTimeout) {
-    const headerLength = Number(response.headers?.get?.('Content-Length') || 0);
-    const totalBytes = headerLength > 0 ? headerLength : Math.max(0, Number(fallbackSize) || 0);
-    if (!response.body || typeof response.body.getReader !== 'function') {
-        const blob = await response.blob();
-        onProgress?.({
-            direction: 'download',
-            label: itemName,
-            percent: 100,
-            loadedBytes: blob.size,
-            totalBytes: Math.max(totalBytes, blob.size),
-        });
-        return blob;
-    }
-
-    const meter = createProgressMeter('download', totalBytes, 1, onProgress);
-    const reader = response.body.getReader();
-    const chunks = [];
-    let loaded = 0;
-    meter({label: itemName, phase: '正在接收数据', loadedBytes: 0, total: totalBytes, force: true});
-
-    while (true) {
-        const {done, value} = await reader.read();
-        if (done) break;
-        if (value && value.byteLength) {
-            resetTimeout();
-            chunks.push(value);
-            loaded += value.byteLength;
-            const knownTotal = totalBytes > 0 ? Math.max(totalBytes, loaded) : 0;
-            meter({
-                label: itemName,
-                phase: '正在下载',
-                loadedBytes: loaded,
-                total: knownTotal,
-                percentOverride: knownTotal > 0 ? Math.min(99, Math.round((loaded / knownTotal) * 100)) : null,
-            });
-        }
-    }
-
-    const mime = response.headers?.get?.('Content-Type') || 'application/octet-stream';
-    const blob = new Blob(chunks, {type: mime});
-    meter({label: itemName, phase: '已完成', loadedBytes: blob.size, total: Math.max(totalBytes, blob.size), percentOverride: 100, force: true});
-    return blob;
-}
-
 function storageRequest(path, method, body, json = true, extraHeaders = {}) {
     const headers = {...extraHeaders, Authorization: 'Bearer ' + credential};
     if (json && body !== undefined) headers['Content-Type'] = 'application/json';
@@ -675,15 +635,13 @@ async function retryTransfer(send) {
     }
 }
 
-let preferDirectUpload = false;
-
-async function directPart(base, query, number, part, onProgress) {
-    const {url} = await storageRequest(base + 'sign-part' + query, 'POST', {number, size:part.size});
+async function directPart(base, query, number, part, onProgress, initialUrl) {
+    const url = initialUrl || (await storageRequest(base + 'sign-part' + query, 'POST', {number, size:part.size})).url;
     return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         const fail = () => reject(new Error('R2 直传未成功，请检查网络和存储桶跨域设置。'));
         xhr.open('PUT', url);
-        xhr.timeout = 120000;
+        abortWhenStalled(xhr);
         xhr.onerror = xhr.ontimeout = xhr.onabort = fail;
         if (onProgress) xhr.upload.onprogress = e => onProgress(e.loaded, part.size);
         xhr.onload = () => {
@@ -701,7 +659,6 @@ function relayPart(base, query, number, part, onProgress, timeoutMs = 0) {
 
 // Reuse one part number so that the benchmark never creates a catalog entry.
 export async function compareUploadRoutes(onStage) {
-    preferDirectUpload = false;
     const size = 8 * 1024 * 1024;
     const bytes = new Uint8Array(size);
     for (let i = 0; i < size; i += 65536) crypto.getRandomValues(bytes.subarray(i, i + 65536));
@@ -726,8 +683,8 @@ export async function compareUploadRoutes(onStage) {
     } finally {
         await retryTransfer(() => storageRequest(base + 'abort' + query, 'DELETE'));
     }
-    preferDirectUpload = totals.direct < totals.relay * 0.85;
-    return {direct: totals.direct / 2000, relay: totals.relay / 2000, useDirect:preferDirectUpload};
+    recordComparison(2 * size / totals.direct, 2 * size / totals.relay);
+    return {direct: totals.direct / 2000, relay: totals.relay / 2000, useDirect:totals.direct <= totals.relay};
 }
 
 async function uploadObject(file, folderId, onBytesProgress) {
@@ -736,11 +693,13 @@ async function uploadObject(file, folderId, onBytesProgress) {
     const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
         n => n.toString(16).padStart(2, '0')).join('');
     const checkpoint = 'wuyan-r2-transfer:' + await digest(new TextEncoder().encode(fingerprint));
-    let state;
+    const canSign = (await findWorkerRoute()).health.directUploads === true;
+    let state, urls = [];
     try { state = JSON.parse(localStorage.getItem(checkpoint)); } catch {}
     if (!state || Date.now() - state.started > 6 * 86400000) {
         onBytesProgress?.(0, '正在初始化分片传输…', true);
-        const session = await storageRequest('uploads', 'POST', {name: file.name, size: file.size, folderId});
+        const {urls: signedUrls, ...session} = await storageRequest('uploads', 'POST', {name:file.name, size:file.size, folderId, signFirst:canSign});
+        urls = signedUrls || [];
         if (session.entry) {
             onBytesProgress?.(file.size, '上传完成', true);
             return session.entry;
@@ -755,53 +714,35 @@ async function uploadObject(file, folderId, onBytesProgress) {
     const query = '?uploadId=' + encodeURIComponent(uploadId);
     const count = Math.ceil(file.size / partBytes);
     const parts = new Array(count);
-    const partLoaded = new Float64Array(count);
-    const sumLoaded = () => {
-        let s = 0;
-        for (let i = 0; i < count; i++) s += partLoaded[i];
-        return Math.min(file.size, s);
-    };
-
-    let next = 0, failure;
-    async function sendNext() {
-        while (!failure && next < count) {
-            const index = next++;
+    const progress = partProgress(count, (loaded, phase, force) => onBytesProgress?.(loaded, phase, force));
+    try {
+        await uploadWithMeasuredConcurrency(count, partBytes, 'owner', async index => {
             const part = file.slice(index * partBytes, (index + 1) * partBytes);
-            try {
-                const hash = await digest(await part.arrayBuffer());
-                let receipt = state.receipts[index];
-                if (!receipt || receipt.hash !== hash) {
-                    const result = await retryTransfer(() => {
-                        partLoaded[index] = 0;
-                        const progress = (loaded, total) => {
-                            const scaled = total > 0 ? Math.round((loaded / total) * part.size) : loaded;
-                            partLoaded[index] = Math.min(part.size, scaled);
-                            onBytesProgress?.(sumLoaded(), '分片并行传输中');
-                        };
-                        if (preferDirectUpload) {
-                            return directPart(base, query, index + 1, part, progress).catch(() => {
-                                preferDirectUpload = false;
-                                return relayPart(base, query, index + 1, part, progress);
-                            });
-                        }
-                        return relayPart(base, query, index + 1, part, progress);
-                    });
-                    receipt = {hash, part: result};
-                    state.receipts[index] = receipt;
-                    remember();
-                }
-                parts[index] = receipt.part;
-                partLoaded[index] = part.size;
-                onBytesProgress?.(sumLoaded(), '分片并行传输中', true);
-            } catch (error) {
-                failure ??= error;
+            const hash = await digest(await part.arrayBuffer());
+            let receipt = state.receipts[index];
+            const needsUpload = !receipt || receipt.hash !== hash;
+            if (needsUpload) {
+                const result = await retryTransfer(() => sendOnUploadRoute(part.size, canSign, route => {
+                    const phase = route === 'direct' ? 'R2 直传中' : '云端中转中';
+                    progress(index, 0, phase);
+                    const sent = (loaded, total) => progress(index,
+                        Math.min(part.size, total > 0 ? Math.round((loaded / total) * part.size) : loaded), phase);
+                    if (route === 'relay') return relayPart(base, query, index + 1, part, sent);
+                    const url = urls[index];
+                    urls[index] = undefined;
+                    return directPart(base, query, index + 1, part, sent, url);
+                }));
+                receipt = {hash, part:result};
+                state.receipts[index] = receipt;
+                remember();
             }
-        }
-    }
-    await Promise.all(Array.from({length: Math.min(3, count)}, sendNext));
-    if (failure) {
-        if (failure.status === 404 || failure.status === 410) forget();
-        throw failure;
+            parts[index] = receipt.part;
+            progress(index, part.size, '分片已接收', true);
+            return needsUpload ? part.size : 0;
+        });
+    } catch (error) {
+        if (error.status === 404 || error.status === 410) forget();
+        throw error;
     }
     onBytesProgress?.(file.size, '正在合并分片并写入目录…', true);
     const entry = await retryTransfer(() => storageRequest(base + 'complete' + query, 'POST', {parts}));
@@ -879,14 +820,14 @@ async function uploadToObjects(files, folderId, progress, onSaved) {
             completedBytes += Math.max(0, file.size);
             doneFiles++;
             cursor++;
-        } else if (file.size > documentBatchBytes) {
+        } else if (file.size > documentBatchBytes || (files.length === 1 && file.size >= 5 * 1024 * 1024)) {
             cursor++;
             const itemLabel = files.length === 1 ? '正在上传 ' + file.name : `正在上传 (${doneFiles + 1}/${files.length}) · ${file.name}`;
             try {
                 const entryItem = await uploadObject(file, folderId, (bytes, phase, force = false) => {
                     const totalLoaded = completedBytes + bytes;
                     const pct = totalBytes > 0
-                        ? Math.min(phase.includes('合并') ? 99 : 99, Math.round((totalLoaded / totalBytes) * 100))
+                        ? Math.min(99, Math.round((totalLoaded / totalBytes) * 100))
                         : null;
                     meter({label: itemLabel, phase, loadedBytes: totalLoaded, doneCount: doneFiles, percentOverride: pct, force});
                 });
@@ -1251,7 +1192,7 @@ export function previewKindFor(name) {
 
 let lastFileOrigin;
 
-export async function fetchFileBlob(item, authenticated = true, onProgress = undefined, signal = undefined) {
+async function readStoredFile(item, authenticated, onProgress, signal, writer) {
     const id = encodeURIComponent(item.id);
     let path = '/api/public/files/' + id;
     let headers;
@@ -1269,40 +1210,34 @@ export async function fetchFileBlob(item, authenticated = true, onProgress = und
     }
     const origins = lastFileOrigin ? [lastFileOrigin, ...workerOrigins.filter(o => o !== lastFileOrigin)] : workerOrigins;
     const urls = directUrl ? [directUrl] : origins.map(origin => origin + path);
-    let rawBlob;
+    const size = Math.max(0, Number(item.size) || 0);
+    const rangeEligible = item.storage === 'r2' || path.startsWith('/api/public/files/');
+    const meter = createProgressMeter('download', size, 1, onProgress);
     for (const url of urls) {
-        const controller = new AbortController();
-        const cancel = () => controller.abort();
-        if (signal?.aborted) throw new DOMException('预览已关闭。', 'AbortError');
-        signal?.addEventListener('abort', cancel, {once: true});
-        let timer;
-        const resetTimeout = () => {
-            clearTimeout(timer);
-            timer = setTimeout(cancel, 15000);
-        };
+        const report = (bytes, total) => meter({label:item.name, phase:'正在下载', loadedBytes:bytes, total,
+            percentOverride:total ? Math.min(99, Math.round(bytes / total * 100)) : null});
         try {
-            resetTimeout();
-            const response = await fetch(url, {headers, cache: 'no-store', referrerPolicy: 'no-referrer', signal: controller.signal});
-            if (!response.ok) {
-                const message = response.status === 404 ? '此文件已转为私密或已删除。'
-                    : [401, 403].includes(response.status) ? '当前没有读取权限，请确认登录状态。' : '暂时无法读取文件，请重试。';
-                throw Object.assign(new Error(message), {status: response.status});
+            let blob;
+            try {
+                blob = await receiveFile(url, headers, size, rangeEligible, signal, report, writer);
+            } catch (error) {
+                if (!error.rangeUnsupported || signal?.aborted) throw error;
+                blob = await receiveFile(url, headers, size, false, signal, report, writer);
             }
-            resetTimeout();
-            rawBlob = await readResponseBlobWithProgress(response, item.size, item.name, onProgress, resetTimeout);
-            if (item.size > 0 && rawBlob.size !== Number(item.size)) throw new Error('文件接收不完整，请重试。');
             if (!directUrl) lastFileOrigin = new URL(url).origin;
-            break;
+            const bytes = blob?.size ?? size;
+            meter({label:item.name, phase:'已接收', loadedBytes:bytes, total:bytes, percentOverride:100, force:true});
+            return blob;
         } catch (error) {
             if (signal?.aborted) throw new DOMException('预览已关闭。', 'AbortError');
-            if (error.status && error.status < 500 && error.status !== 408) throw error;
+            if (error.diskError || (error.status && error.status < 500 && error.status !== 408)) throw error;
             if (url === urls[urls.length - 1]) throw new Error('文件传输中断或服务暂时不可用，请重试。');
-        } finally {
-            clearTimeout(timer);
-            signal?.removeEventListener('abort', cancel);
-            controller.abort();
         }
     }
+}
+
+export async function fetchFileBlob(item, authenticated = true, onProgress = undefined, signal = undefined) {
+    const rawBlob = await readStoredFile(item, authenticated, onProgress, signal);
     const ext = (item.name && item.name.includes('.') ? item.name.split('.').pop() || '' : '').toLowerCase();
     const mime = MIME_BY_EXT[ext] || rawBlob.type || 'application/octet-stream';
     return rawBlob.type === mime ? rawBlob : new Blob([rawBlob], {type: mime});
@@ -1312,8 +1247,31 @@ export function saveBlobLocally(blob, filename) {
     triggerBlobDownload(blob, filename);
 }
 
-export async function download(item, authenticated = true, onProgress = undefined) {
+export async function download(item, authenticated = true, onProgress = undefined, allowPicker = true) {
     const tooLargeForMemory = Number(item.size || 0) > STREAM_DOWNLOAD_LIMIT;
+    if (tooLargeForMemory && onProgress && allowPicker && typeof globalThis.showSaveFilePicker === 'function' &&
+        globalThis.navigator?.userActivation?.isActive && (item.storage === 'r2' || item.isPublic || !authenticated)) {
+        let handle;
+        try { handle = await window.showSaveFilePicker({suggestedName:safeDownloadFilename(item.name)}); }
+        catch (error) {
+            if (error.name === 'AbortError') return {cancelled:true};
+            if (error.name !== 'SecurityError' && error.name !== 'NotAllowedError') throw error;
+        }
+        if (handle) {
+            const stream = await handle.createWritable();
+            const writer = stream.getWriter();
+            try {
+                await readStoredFile(item, authenticated, onProgress, undefined, writer);
+                await writer.close();
+                return {nativeStream:false};
+            } catch (error) {
+                await writer.abort().catch(() => {});
+                throw error;
+            } finally {
+                writer.releaseLock();
+            }
+        }
+    }
     if (!onProgress || tooLargeForMemory) {
         if (item.isPublic || !authenticated) {
             const link = document.createElement('a');
@@ -1383,7 +1341,7 @@ export async function downloadBatch(kind, items, authenticated = true, onProgres
                         loadedBytes: loaded,
                         doneCount: i,
                     });
-                });
+                }, false);
             }
         } catch (err) {
             failed.push(`${item.name}（${(err && err.message) || '下载失败'}）`);

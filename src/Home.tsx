@@ -11,6 +11,7 @@ import {
 import SnowScene from "./SnowScene";
 
 import {FolderDialog,type FolderAction,type Folder} from "../components/folder-dialog";
+import {speedText,transferSummary} from "./transfer-parts";
 import {
   request, readVaultData, readPublicCatalog, readPublicNote,
   compareUploadRoutes, uploadFiles, download, downloadNote, downloadBatch, fetchFileBlob, previewKindFor, saveBlobLocally,
@@ -155,7 +156,6 @@ const quotaMeter=(used:number,limit:number)=>{
   const level=raw>=90?" isDanger":raw>=70?" isWarn":"";
   return {pct,label,level};
 };
-const speedText=(bps?:number)=>{if(!bps||bps<=0||!Number.isFinite(bps))return "";return sizeText(bps)+"/s"};
 const etaText=(sec?:number)=>{
   if(sec===undefined||sec===null||sec<=0||!Number.isFinite(sec))return "";
   if(sec<60)return `剩余约 ${sec} 秒`;
@@ -1030,6 +1030,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     if(!ready){onLogin();return;}
     if(lock.current||!all.length)return;
     lock.current=true;setBusy(true);
+    const started=performance.now();
     const totalBytes=all.reduce((s,f)=>s+Math.max(0,f.size),0);
     setUploadTransfer({
       direction:"upload",
@@ -1047,7 +1048,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
         const addedIds=new Set(entries.map(item=>item.id));
         setFiles(current=>[...current.filter(item=>!addedIds.has(item.id)),...entries]);
       });
-      setNotice("已上传 "+saved+" 个文件（默认私密）"+(failed.length?"；上传失败："+failed.join("、"):""));
+      setNotice("已上传 "+saved+" 个文件（默认私密）"+(failed.length?"；上传失败："+failed.join("、"):" · "+transferSummary(totalBytes,started)));
     }catch(err){
       setNotice("保存文件目录失败："+(err as Error).message);
     }finally{
@@ -1057,6 +1058,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
 
   async function handleDownloadFile(item:Entry){
     if(downloadingId||batchBusy)return;
+    const started=performance.now();
     setDownloadingId(item.id);
     setTaskTransfer({
       direction:"download",
@@ -1072,10 +1074,11 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
         direction:"download",
         label:"正在下载 "+item.name,
       }));
+      if(res?.cancelled)return;
       if(res?.nativeStream){
         setNotice(`已交由浏览器流式下载「${item.name}」`);
       }else{
-        setNotice(`已下载「${item.name}」`);
+        setNotice(`已下载「${item.name}」 · ${transferSummary(item.size,started)}`);
       }
     }catch(err){
       setNotice((err as Error).message||"下载失败");
@@ -1426,7 +1429,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
     setRouteMessage("准备测速…");
     try{
       const r=await compareUploadRoutes(setRouteMessage);
-      setRouteMessage(`每 8 MiB 平均用时：当前线路 ${r.relay.toFixed(1)} 秒，直传 ${r.direct.toFixed(1)} 秒。${r.useDirect?"本页大文件已优先直传。":"本页继续使用当前线路。"}`);
+      setRouteMessage(`中转 ${(8 * 1048576 / r.relay / 1e6).toFixed(2)} MB/s，直传 ${(8 * 1048576 / r.direct / 1e6).toFixed(2)} MB/s。后续分片优先使用${r.useDirect?"直传":"中转"}。`);
     }catch(err){setRouteMessage((err as Error).message)}
     finally{setTestRunning(false)}
   }
