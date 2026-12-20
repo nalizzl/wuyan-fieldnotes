@@ -6,7 +6,10 @@ import {
 } from "lucide-react";
 import {getPublicDropInfo, uploadViaDrop} from "../intake/client";
 import {speedText,transferSummary} from "./transfer-parts";
+import AuroraSky from "./AuroraSky";
 import SnowScene from "./SnowScene";
+import {useAuroraEnvironment,ThemeSwitcher} from "./ThemeSwitcher";
+import {BrandSantaHat,NoelHollyPin} from "./NoelDecor";
 
 type DropMeta = {
   title: string;
@@ -64,6 +67,7 @@ function formatExpiry(iso: string) {
 }
 
 export default function DropPage({token}: {token: string}) {
+  const {theme, snowOn, setPreset, setMode, toggleAuroraMotion, toggleSnow} = useAuroraEnvironment();
   const [meta, setMeta] = useState<DropMeta | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -164,17 +168,27 @@ export default function DropPage({token}: {token: string}) {
 
   return (
     <>
-      <div className="ambientBg" aria-hidden="true"/>
-      <SnowScene enabled={true}/>
+      <AuroraSky preset={theme.preset} mode={theme.mode} motion={theme.auroraMotion}/>
+      <SnowScene enabled={snowOn} preset={theme.preset} mode={theme.mode}/>
 
       <div className="dropShell">
         <div className="dropCard">
+          {theme.preset==="noel"&&<NoelHollyPin/>}
           <div className="dropBrandRow">
-            <span className="brandicon"><Layers size={20}/></span>
-            <div>
+            <span className="brandicon"><Layers size={20}/>{theme.preset==="noel"&&<BrandSantaHat/>}</span>
+            <div className="dropBrandTitle">
               <strong>文件收件箱</strong>
               <small>FILE DROP · 只接收文件，无法查看他人或主人文件</small>
             </div>
+            <ThemeSwitcher
+              compact
+              theme={theme}
+              snowOn={snowOn}
+              onSelectPreset={setPreset}
+              onSelectMode={setMode}
+              onToggleAuroraMotion={toggleAuroraMotion}
+              onToggleSnow={toggleSnow}
+            />
           </div>
 
           {loading ? (

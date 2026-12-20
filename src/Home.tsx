@@ -5,10 +5,14 @@ import {
   Image as ImageIcon,Clapperboard,Package,Upload,Search,Download,
   Trash2,X,Plus,AlignLeft,CloudUpload,RefreshCw,NotebookPen,
   ChevronDown,Folder as FolderIcon,FolderPlus,FolderInput,ChevronRight,
-  ImagePlus,RotateCcw,Maximize2,Minimize2,ZoomIn,ZoomOut,SlidersHorizontal,Share2,Check,Link2,Copy,Eye,ExternalLink,Inbox,Clock,Snowflake
+  ImagePlus,RotateCcw,Maximize2,Minimize2,ZoomIn,ZoomOut,SlidersHorizontal,Share2,Check,Link2,Copy,Eye,ExternalLink,Inbox,Clock,TreePine,Gift
 } from "lucide-react";
 
+import AuroraSky from "./AuroraSky";
 import SnowScene from "./SnowScene";
+import {useAuroraEnvironment,ThemeSwitcher} from "./ThemeSwitcher";
+import {AURORA_PRESETS,type AuroraPresetId,type ThemeMode} from "./aurora-theme";
+import {BrandSantaHat,NoelHeaderGarland,NoelHeroOrnaments,NoelHollyPin,NoelCategoryMotif,getNoelCountdownLabel} from "./NoelDecor";
 
 import {FolderDialog,type FolderAction,type Folder} from "../components/folder-dialog";
 import {speedText,transferSummary} from "./transfer-parts";
@@ -225,80 +229,107 @@ function body(method:string,data:unknown){return {method,headers:{"Content-Type"
 const fitLabels:Record<CoverFit,string>={auto:"智能适配",cover:"铺满裁切",contain:"完整显示"};
 const posLabels:Record<CoverPos,string>={center:"居中",top:"偏上",bottom:"偏下"};
 
-function DefaultHeroArtwork({cloud}:{cloud:boolean}){
+function DefaultHeroArtwork({cloud,preset="noel",mode="dark"}:{cloud:boolean,preset?:AuroraPresetId,mode?:ThemeMode}){
+  const v=AURORA_PRESETS[preset][mode];
+  const isDark=mode==="dark";
+  const isNoel=preset==="noel";
+  const treeX=cloud?502:142;
   return (
     <div className="heroDefaultArt" aria-hidden="true">
       <svg className="heroArtSvg" viewBox="0 0 640 400" preserveAspectRatio="xMidYMid slice">
         <defs>
+          <filter id="hero-aurora-blur" x="-25%" y="-60%" width="150%" height="220%">
+            <feGaussianBlur stdDeviation="24"/>
+          </filter>
           <linearGradient id="wuyan-base" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor={cloud?"#bce0fa":"#c4e2f9"}/>
-            <stop offset="52%" stopColor={cloud?"#e3f1fc":"#e8f2fc"}/>
-            <stop offset="100%" stopColor={cloud?"#fff0d6":"#ffefd4"}/>
+            <stop offset="0%" stopColor={v.themeColor}/>
+            <stop offset="100%" stopColor={isDark?(isNoel?"#09100d":"#0f0e0d"):(isNoel?"#e6ece7":"#e8e5e2")}/>
           </linearGradient>
-          <radialGradient id="wuyan-frost-a" cx="18%" cy="20%" r="54%">
-            <stop offset="0%" stopColor="#6dc4f7" stopOpacity="0.46"/>
-            <stop offset="100%" stopColor="#6dc4f7" stopOpacity="0"/>
+          <radialGradient id="wuyan-hz" cx="50%" cy="100%" r="78%">
+            <stop offset="0%" stopColor={v.horizonColor} stopOpacity={isDark?"0.42":"0.34"}/>
+            <stop offset="100%" stopColor={v.horizonColor} stopOpacity="0"/>
           </radialGradient>
-          <radialGradient id="wuyan-frost-b" cx="82%" cy="22%" r="56%">
-            <stop offset="0%" stopColor="#ffd48a" stopOpacity="0.62"/>
-            <stop offset="52%" stopColor="#ffe7ba" stopOpacity="0.30"/>
-            <stop offset="100%" stopColor="#ffe7ba" stopOpacity="0"/>
-          </radialGradient>
-          <radialGradient id="wuyan-frost-c" cx="78%" cy="84%" r="52%">
-            <stop offset="0%" stopColor="#ffcea0" stopOpacity="0.44"/>
-            <stop offset="100%" stopColor="#ffcea0" stopOpacity="0"/>
-          </radialGradient>
-          <radialGradient id="wuyan-frost-d" cx="22%" cy="86%" r="48%">
-            <stop offset="0%" stopColor="#92d8f8" stopOpacity="0.38"/>
-            <stop offset="100%" stopColor="#92d8f8" stopOpacity="0"/>
-          </radialGradient>
-          <linearGradient id="wuyan-ribbon-1" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.84"/>
-            <stop offset="50%" stopColor="#e2f3ff" stopOpacity="0.48"/>
-            <stop offset="100%" stopColor="#fff2db" stopOpacity="0.62"/>
+          <linearGradient id="wuyan-ribbon-1" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor={v.g1[0]}/>
+            <stop offset="50%" stopColor={v.g1[1]}/>
+            <stop offset="100%" stopColor={v.g1[2]}/>
           </linearGradient>
-          <linearGradient id="wuyan-ribbon-2" x1="0%" y1="100%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="#d8eeff" stopOpacity="0.54"/>
-            <stop offset="52%" stopColor="#ffffff" stopOpacity="0.82"/>
-            <stop offset="100%" stopColor="#ffebd0" stopOpacity="0.64"/>
+          <linearGradient id="wuyan-ribbon-2" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor={v.g2[0]}/>
+            <stop offset="100%" stopColor={v.g2[1]}/>
+          </linearGradient>
+          <linearGradient id="wuyan-ribbon-3" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor={v.g3[0]}/>
+            <stop offset="100%" stopColor={v.g3[1]}/>
+          </linearGradient>
+          <linearGradient id="noel-tree-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor={isDark?"#389e6e":"#2a8a5e"} stopOpacity={isDark?"0.72":"0.60"}/>
+            <stop offset="100%" stopColor={isDark?"#123827":"#195238"} stopOpacity={isDark?"0.86":"0.72"}/>
           </linearGradient>
         </defs>
         <rect width="640" height="400" fill="url(#wuyan-base)"/>
-        <rect width="640" height="400" fill="url(#wuyan-frost-a)"/>
-        <rect width="640" height="400" fill="url(#wuyan-frost-b)"/>
-        <rect width="640" height="400" fill="url(#wuyan-frost-c)"/>
-        <rect width="640" height="400" fill="url(#wuyan-frost-d)"/>
-        {cloud?(
-          <>
-            <path d="M-40 192 C110 118, 260 232, 434 148 C535 100, 608 118, 680 88 L680 282 C560 328, 420 230, 266 296 C140 350, 36 308, -40 274 Z" fill="url(#wuyan-ribbon-1)"/>
-            <path d="M-30 330 C130 250, 290 354, 470 264 C552 222, 616 234, 670 212 L670 430 L-30 430 Z" fill="url(#wuyan-ribbon-2)"/>
-            <circle cx="512" cy="98" r="82" fill="#ffe2a8" fillOpacity="0.34"/>
-            <circle cx="512" cy="98" r="52" fill="#fff1cf" fillOpacity="0.56"/>
-            <circle cx="512" cy="98" r="28" fill="#fffaf0" fillOpacity="0.94"/>
-          </>
+        <rect width="640" height="400" fill="url(#wuyan-hz)"/>
+        {isDark&&(
+          <g fill={v.starColor}>
+            <circle cx="88" cy="58" r="1.6" fillOpacity="0.72"/>
+            <circle cx="178" cy="92" r="1.2" fillOpacity="0.52"/>
+            <circle cx="286" cy="54" r="1.8" fillOpacity="0.76"/>
+            <circle cx="378" cy="106" r="1.3" fillOpacity="0.60"/>
+            <circle cx="436" cy="52" r="1.4" fillOpacity="0.64"/>
+            <circle cx="578" cy="154" r="1.6" fillOpacity="0.68"/>
+            <circle cx="248" cy="186" r="1.1" fillOpacity="0.48"/>
+            <circle cx="468" cy="212" r="1.4" fillOpacity="0.56"/>
+            <circle cx="116" cy="246" r="1.5" fillOpacity="0.62"/>
+            <circle cx="348" cy="284" r="1.2" fillOpacity="0.50"/>
+            <circle cx="552" cy="272" r="1.1" fillOpacity="0.46"/>
+            <circle cx="84" cy="330" r="1.3" fillOpacity="0.52"/>
+          </g>
+        )}
+        <g filter="url(#hero-aurora-blur)" fill="none" strokeLinecap="round">
+          {cloud?(
+            <>
+              <path d="M-40 185 C120 88, 270 250, 420 138 S610 92, 690 165" stroke="url(#wuyan-ribbon-1)" strokeWidth="62" opacity={isDark?"0.62":"0.48"}/>
+              <path d="M-40 260 C130 180, 290 308, 460 210 S616 168, 690 236" stroke="url(#wuyan-ribbon-2)" strokeWidth="44" opacity={isDark?"0.48":"0.38"}/>
+              <path d="M-40 112 C140 144, 300 66, 468 106 S612 126, 690 88" stroke="url(#wuyan-ribbon-3)" strokeWidth="28" opacity={isDark?"0.36":"0.28"}/>
+            </>
+          ):(
+            <>
+              <path d="M-40 148 C130 228, 290 98, 456 184 S615 210, 690 156" stroke="url(#wuyan-ribbon-1)" strokeWidth="60" opacity={isDark?"0.62":"0.48"}/>
+              <path d="M-40 252 C150 176, 320 292, 488 206 S620 186, 690 224" stroke="url(#wuyan-ribbon-2)" strokeWidth="42" opacity={isDark?"0.48":"0.38"}/>
+              <path d="M-40 96 C126 68, 296 142, 462 94 S612 86, 690 116" stroke="url(#wuyan-ribbon-3)" strokeWidth="28" opacity={isDark?"0.36":"0.28"}/>
+            </>
+          )}
+        </g>
+        {isNoel?(
+          <g>
+            <path d="M0,400 L0,362 Q160,342 330,368 T640,354 L640,400 Z" fill={isDark?"#12241c":"#d6e4dc"} fillOpacity="0.66"/>
+            <circle cx={treeX} cy="92" r="56" fill="#ffd97d" fillOpacity={isDark?"0.18":"0.24"}/>
+            <circle cx={treeX} cy="92" r="26" fill="#ffd97d" fillOpacity={isDark?"0.32":"0.38"}/>
+            <path
+              d={`M${treeX},108 L${treeX+34},176 L${treeX+19},176 L${treeX+50},246 L${treeX+31},246 L${treeX+66},328 L${treeX-66},328 L${treeX-31},246 L${treeX-50},246 L${treeX-19},176 L${treeX-34},176 Z`}
+              fill="url(#noel-tree-grad)"
+              stroke={isDark?"#8cf0be":"#ffffff"}
+              strokeOpacity={isDark?"0.28":"0.65"}
+              strokeWidth="1.2"
+            />
+            <path
+              d={`M${treeX},74 Q${treeX},92 ${treeX+18},92 Q${treeX},92 ${treeX},110 Q${treeX},92 ${treeX-18},92 Q${treeX},92 ${treeX},74 Z`}
+              fill="#ffe49c"
+            />
+            <circle cx={treeX-16} cy="166" r="3.4" fill="#ff7582"/>
+            <circle cx={treeX+20} cy="212" r="3.6" fill="#ffd878"/>
+            <circle cx={treeX-26} cy="236" r="3.4" fill="#7ee8b2"/>
+            <circle cx={treeX+14} cy="282" r="3.8" fill="#ff7582"/>
+            <circle cx={treeX-32} cy="302" r="3.4" fill="#ffd878"/>
+            <circle cx={treeX+34} cy="306" r="3.2" fill="#9ad8ff"/>
+          </g>
         ):(
           <>
-            <path d="M-40 114 C130 198, 290 106, 460 194 C555 244, 615 220, 680 194 L680 420 L-40 420 Z" fill="url(#wuyan-ribbon-1)"/>
-            <path d="M-30 288 C150 202, 320 312, 490 230 C565 196, 620 210, 670 192 L670 430 L-30 430 Z" fill="url(#wuyan-ribbon-2)"/>
-            <circle cx="146" cy="106" r="78" fill="#ffe2a8" fillOpacity="0.34"/>
-            <circle cx="146" cy="106" r="48" fill="#fff1cf" fillOpacity="0.56"/>
-            <circle cx="146" cy="106" r="26" fill="#fffaf0" fillOpacity="0.94"/>
+            <circle cx={cloud?"514":"142"} cy="98" r="66" fill={v.swatchPrimary} fillOpacity={isDark?"0.16":"0.20"}/>
+            <circle cx={cloud?"514":"142"} cy="98" r="34" fill={v.swatchPrimary} fillOpacity={isDark?"0.26":"0.32"}/>
+            <circle cx={cloud?"514":"142"} cy="98" r="14" fill={isDark?v.starColor:"#ffffff"} fillOpacity={isDark?"0.72":"0.88"}/>
           </>
         )}
-        <g fill="#ffffff">
-          <circle cx="88" cy="58" r="2.2" fillOpacity="0.92"/>
-          <circle cx="178" cy="92" r="1.6" fillOpacity="0.80"/>
-          <circle cx="286" cy="54" r="2.5" fillOpacity="0.92"/>
-          <circle cx="378" cy="106" r="1.8" fillOpacity="0.84"/>
-          <circle cx="436" cy="52" r="1.9" fillOpacity="0.86"/>
-          <circle cx="578" cy="154" r="2.3" fillOpacity="0.88"/>
-          <circle cx="248" cy="186" r="1.6" fillOpacity="0.78"/>
-          <circle cx="468" cy="212" r="2.0" fillOpacity="0.84"/>
-          <circle cx="116" cy="246" r="2.1" fillOpacity="0.86"/>
-          <circle cx="348" cy="284" r="1.8" fillOpacity="0.80"/>
-          <circle cx="552" cy="272" r="1.5" fillOpacity="0.76"/>
-          <circle cx="84" cy="330" r="1.7" fillOpacity="0.78"/>
-        </g>
       </svg>
       <div className="heroFloatStack">
         {cloud?(
@@ -426,7 +457,7 @@ function PdfPreview({url,name}:{url:string,name:string}){
     };
   },[attempt]);
   return <>
-    <iframe key={attempt} ref={frame} className="previewFrame" src={"./reader.html?v=dual1#blob="+encodeURIComponent(url)} title={"预览 "+name}/>
+    <iframe key={attempt} ref={frame} className="previewFrame" src={"./reader.html?v=aurora1#blob="+encodeURIComponent(url)} title={"预览 "+name}/>
     {state!=="ready"&&<div className="previewFallback readerStatus" role="status">
       <strong>{state==="slow"?"阅读器打开较慢":"文件已接收，正在打开 PDF…"}</strong>
       {state==="slow"&&<>
@@ -460,17 +491,8 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   const [repoDiskBytes,setRepoDiskBytes]=useState(0);
   const [covers,setCovers]=useState<Record<Section,HeroCover|null>>(()=>readCachedCovers(resolvePublicAssetUrls)),[coverDrag,setCoverDrag]=useState(false),[coverBusy,setCoverBusy]=useState(false);
   const [sortOpen,setSortOpen]=useState(false);
-  const [snowOn,setSnowOn]=useState(()=>{
-    try{return localStorage.getItem("wuyan_snow_v1")!=="off"}catch{return true}
-  });
+  const {theme,snowOn,setPreset,setMode,toggleAuroraMotion,toggleSnow}=useAuroraEnvironment();
   const sortRef=useRef<HTMLDivElement>(null);
-  const toggleSnow=()=>{
-    setSnowOn(prev=>{
-      const next=!prev;
-      try{localStorage.setItem("wuyan_snow_v1",next?"on":"off")}catch{}
-      return next;
-    });
-  };
   const lastClickedId=useRef<string>("");
   const [routeNoteId,setRouteNoteId]=useState("");
 
@@ -1453,11 +1475,17 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
   );
 
   return <>
-    <div className="ambientBg" aria-hidden="true"/>
-    <SnowScene enabled={snowOn}/>
+    <AuroraSky preset={theme.preset} mode={theme.mode} motion={theme.auroraMotion}/>
+    <SnowScene enabled={snowOn} preset={theme.preset} mode={theme.mode}/>
     <header>
       <div className="navwrap">
-        <a className="brand" href="#files"><span className="brandicon"><Layers size={21}/></span>戊炎空间</a>
+        <a className="brand" href="#files">
+          <span className="brandicon">
+            <Layers size={21}/>
+            {theme.preset==="noel"&&<BrandSantaHat/>}
+          </span>
+          戊炎空间
+        </a>
         <div className="brandline"/>
         <nav aria-label="主导航">
           <a href="#files" className={cloud?"active":""}><HardDrive/>文件仓库</a>
@@ -1467,26 +1495,29 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
           {ready?<LockKeyhole size={14}/>:hasSavedVault?<LockKeyhole size={14}/>:<Globe size={14}/>}
           {ready?(authMode==="worker"?"云端已连接":"已连接私人库"):hasSavedVault?"口令已锁定":"公开浏览"}
         </span>
-        <button
-          type="button"
-          className={"snowToggle"+(snowOn?" active":"")}
-          aria-pressed={snowOn}
-          aria-label={snowOn?"暂停飘雪":"开启飘雪"}
-          title={snowOn?"晴雪冬阳飘雪中 · 点击切换静雪":"当前静雪 · 点击开启飘雪"}
-          onClick={toggleSnow}
-        >
-          <Snowflake size={15}/>
-        </button>
+        <ThemeSwitcher
+          theme={theme}
+          snowOn={snowOn}
+          onSelectPreset={setPreset}
+          onSelectMode={setMode}
+          onToggleAuroraMotion={toggleAuroraMotion}
+          onToggleSnow={toggleSnow}
+        />
         <button className="outline navAuth" disabled={restoring} onClick={onLogin}>
           {restoring?"恢复中…":ready?(authMode==="worker"?"退出":hasSavedVault?"锁定":"退出"):(hasSavedVault?"解锁":"登录")}
         </button>
       </div>
+      {theme.preset==="noel"&&<NoelHeaderGarland/>}
     </header>
 
     <main>
       <section className="hero">
+        {theme.preset==="noel"&&<NoelHeroOrnaments/>}
         <div className="heroContent">
-          <div className="overline"><i/>{cloud?"PERSONAL FILE VAULT":"PERSONAL JOURNAL"}</div>
+          <div className={"overline"+(theme.preset==="noel"?" isNoelOverline":"")}>
+            {theme.preset==="noel"?<TreePine size={13} className="overlinePine"/>:<i/>}
+            {theme.preset==="noel"?(cloud?"WINTER NOEL · FILE VAULT":"WINTER NOEL · JOURNAL"):(cloud?"PERSONAL FILE VAULT":"PERSONAL JOURNAL")}
+          </div>
           <h1>{cloud?"我的文件仓库":"个人博客"}<span>.</span></h1>
           <p>{cloud?(ready?"文档、图片与日常资料，支持私密收纳、批量整理与一键公开分享。":"公开分享的资料可直接浏览下载，登录账号后可管理全部私密文件。"):(ready?"把学习中的发现、项目进展和日常灵感安放在这里，支持目录整理、导出与批量管理。":"公开分享的学习记录与想法可直接阅读下载，登录后可查看与编辑私密笔记。")}</p>
           <div className="actions">
@@ -1498,7 +1529,13 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
             </button>
           </div>
           <div className="heroMeta">
-            <span className="heroMark"><i/>WUYAN ARCHIVE</span>
+            {theme.preset==="noel"&&(
+              <span className="noelCountdownPill">
+                <Gift size={13}/>
+                {getNoelCountdownLabel()}
+              </span>
+            )}
+            <span className="heroMark"><i/>{theme.preset==="noel"?"WUYAN ARCHIVE · MERRY CHRISTMAS":"WUYAN ARCHIVE"}</span>
           </div>
         </div>
 
@@ -1508,11 +1545,12 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
           onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setCoverDrag(false)}}
           onDrop={handleCoverDrop}
         >
+          {theme.preset==="noel"&&<NoelHollyPin/>}
           <div className={"heroStage mode-"+effectiveCoverMode+" pos-"+(cover?.pos||"center")}>
             {cover?(
               <HeroCoverMedia cover={cover} mode={effectiveCoverMode}/>
             ):(
-              <DefaultHeroArtwork cloud={cloud}/>
+              <DefaultHeroArtwork cloud={cloud} preset={theme.preset} mode={theme.mode}/>
             )}
 
             {coverDrag&&ready&&(
@@ -1625,6 +1663,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
                     </span>
                     <span className="catName">{t.name}</span>
                   </button>
+                  {theme.preset==="noel"&&<NoelCategoryMotif kind={t.color as "sprout"|"sky"|"peach"|"wisteria"}/>}
                   <div className="catFoot">
                     <span className="count">{loaded?`${catEntries.length} 个文件`:"—"}</span>
                     <div className="catActions">
@@ -2622,7 +2661,7 @@ export default function Home({ready,authMode="",hasSavedVault=false,restoring=fa
             <div className="end previewFooter">
               {preview.url&&preview.kind==="pdf"&&(
                 <a className="outline"
-                  href={"./reader.html?v=dual1#"+(preview.item.isPublic?"file="+encodeURIComponent(preview.item.id)+"&name="+encodeURIComponent(preview.item.name):"blob="+encodeURIComponent(preview.url))}
+                  href={"./reader.html?v=aurora1#"+(preview.item.isPublic?"file="+encodeURIComponent(preview.item.id)+"&name="+encodeURIComponent(preview.item.name):"blob="+encodeURIComponent(preview.url))}
                   target={preview.item.isPublic?"_self":"_blank"} rel="noreferrer">
                   <ExternalLink size={15}/>独立阅读
                 </a>

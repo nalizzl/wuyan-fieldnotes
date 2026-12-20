@@ -1,7 +1,7 @@
 export default {
     async fetch(request, env) {
         const {pathname} = new URL(request.url);
-        if (["/", "/index.html", "/intake.js", "/style.css"].includes(pathname) && ["GET", "HEAD"].includes(request.method)) {
+        if (["/", "/index.html", "/intake.js", "/style.css", "/theme-init.js", "/favicon.svg"].includes(pathname) && ["GET", "HEAD"].includes(request.method)) {
             return env.ASSETS.fetch(request);
         }
         const info = request.method === "GET" && /^\/api\/drop\/drop_[a-f0-9]{36}$/.test(pathname);
